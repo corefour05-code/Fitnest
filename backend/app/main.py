@@ -53,6 +53,12 @@ async def request_context(request: Request, call_next):
     return response
 
 
+@app.api_route("/ping", methods=["GET", "HEAD"], tags=["health"])
+def ping():
+    """Keep-alive for uptime monitors. Does not touch the database, so the database can still auto-suspend."""
+    return {"status": "ok"}
+
+
 @app.get("/health", tags=["health"])
 def health():
     """Liveness + database check for Render and UptimeRobot. Exposes no configuration."""

@@ -117,3 +117,9 @@ def test_multi_workspace_switching(client):
     # Cannot select a workspace that belongs to someone else.
     other_ws = owner_b.me["active_workspace"]["id"]
     assert person.post("/auth/workspace", {"workspace_id": other_ws}).status_code == 403
+
+
+def test_ping_does_not_need_database(client):
+    r = client.get("/ping")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+    assert client.head("/ping").status_code == 200

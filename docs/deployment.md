@@ -39,9 +39,12 @@ Deploy `website/` to Vercel (or similar) with `NEXT_PUBLIC_API_URL=https://<api>
 
 ## 4. Monitoring: UptimeRobot
 
-Add an HTTP(S) monitor on `https://<api>/health` every 5 minutes. It returns 200 with
-`{"status":"ok","database":"ok"}` and 503 if the database is unreachable. On Render's free tier this also
-keeps the service warm.
+Add an HTTP(s) monitor on `https://<api>/ping` every 5 minutes. `/ping` does not touch the database, so it
+keeps a free Render instance awake while letting Neon auto-suspend (saving free compute hours).
+
+`/health` also checks the database: it returns 200 `{"status":"ok","database":"ok"}`, or 503 if the database is
+unreachable. Use it for a deeper check (for example a second monitor at a longer interval) once you are on
+paid plans.
 
 ## 5. Mobile
 
