@@ -51,6 +51,21 @@ paid plans.
 Build with `--dart-define=API_URL=https://<api>` and publish through the Play Console and App Store
 Connect. Then put the store URLs in the website's `NEXT_PUBLIC_ANDROID_APP_URL` and `NEXT_PUBLIC_IOS_APP_URL`.
 
+## 6. AI assistant (Sarvam AI) — pilot
+
+The key is used only on the server. Never put it in the app, the website or git.
+
+1. Render → fitnest-api → Environment → add `SARVAM_API_KEY` = your key → Save (Render redeploys).
+   Optional settings: `SARVAM_TTS_SPEAKER` (voice), `SARVAM_TTS_MODEL` (default `bulbul:v3`),
+   `SARVAM_CHAT_MODEL` (default `sarvam-105b`), `ASSISTANT_DAILY_LIMIT` (default 200 questions per gym per day).
+2. Check it: the owner app → Overview → **Ask AI**. If the key is missing, the screen says "Assistant not set up yet".
+3. Choose a voice: run this locally with the key in `backend/.env`:
+   `python -m app.tasks.run voice-samples ta-IN` (or `hi-IN`, `en-IN` …). It writes one MP3 per voice to
+   `backend/voice_samples/`. Listen to them and set `SARVAM_TTS_SPEAKER` to the most natural one. To use a
+   different voice for each language: `SARVAM_TTS_SPEAKERS={"ta-IN":"name","hi-IN":"name"}`.
+4. What is sent to Sarvam: the question, the owner's recent chat turns, and the tool results needed to answer
+   (member and staff names, dates and amounts, but not phone numbers or emails). Mention this in your privacy policy.
+
 ## Production checklist
 
 - [ ] `ENVIRONMENT=production`, `DEBUG=false`, strong `JWT_SECRET`, `CRON_TOKEN` set

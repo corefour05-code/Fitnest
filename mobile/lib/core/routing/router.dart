@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/assistant/assistant_screen.dart';
 import '../../features/attendance/attendance_screen.dart';
 import '../../features/authentication/change_password_screen.dart';
 import '../../features/authentication/forgot_password_screen.dart';
@@ -79,7 +80,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // Role guards: a member can never reach owner/staff areas and vice versa.
       final role = me.active!.role;
-      if (loc.startsWith('/owner') && role != 'owner') return home;
+      if ((loc.startsWith('/owner') || loc == '/assistant') && role != 'owner') return home;
       if (loc.startsWith('/staff') && role != 'staff') return home;
       if (loc.startsWith('/member') && role != 'member') return home;
       if (loc.startsWith('/manage')) {
@@ -99,6 +100,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/notifications', builder: (_, __) => const NotificationsScreen()),
       GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
       GoRoute(path: '/owner', builder: (_, __) => const OwnerShell()),
+      GoRoute(path: '/assistant', builder: (_, __) => const AssistantScreen()),
       GoRoute(path: '/staff', builder: (_, __) => const StaffShell()),
       GoRoute(path: '/member', builder: (_, __) => const MemberShell()),
       GoRoute(path: '/manage/members/new', builder: (_, __) => const MemberFormScreen()),

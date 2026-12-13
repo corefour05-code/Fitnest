@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,15 +17,47 @@ class SplashScreen extends ConsumerStatefulWidget {
 }
 
 class _SplashScreenState extends ConsumerState<SplashScreen> {
+  bool _slow = false;
+  Timer? _timer;
+
   @override
   void initState() {
     super.initState();
     Future.microtask(() => ref.read(sessionProvider.notifier).bootstrap());
+    // The server may be waking up; tell the user instead of looking frozen.
+    _timer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _slow = true);
+    });
   }
 
   @override
-  Widget build(BuildContext context) => const Scaffold(
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
         backgroundColor: FnColors.ink,
-        body: Center(child: FnWordmark(name: Env.appName, light: true, size: 26)),
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const FnWordmark(name: Env.appName, light: true, size: 26),
+            const SizedBox(height: FnSpace.xxl),
+            AnimatedOpacity(
+              opacity: _slow ? 1 : 0,
+              duration: const Duration(milliseconds: 300),
+              child: Column(children: [
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: FnColors.lime),
+                ),
+                const SizedBox(height: FnSpace.md),
+                Text('Connecting to the server…',
+                    style: TextStyle(color: FnColors.white.withValues(alpha: 0.7), fontSize: 13)),
+              ]),
+            ),
+          ]),
+        ),
       );
 }

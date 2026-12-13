@@ -3,6 +3,9 @@
   python -m app.tasks.run daily                      # lifecycle + reminders
   python -m app.tasks.run seed                       # seed permission catalogue + default SaaS plans
   python -m app.tasks.run create-admin EMAIL NAME    # create a platform super-admin (prompts for password)
+  python -m app.tasks.run voice-samples [LANG] [SPEAKER ...]
+        # needs SARVAM_API_KEY: writes one MP3 per voice to ./voice_samples so you can pick the most natural
+        # voice, then set SARVAM_TTS_SPEAKER. LANG defaults to ta-IN; speakers default to all bulbul:v3 voices.
 """
 import getpass
 import sys
@@ -42,7 +45,52 @@ def seed(db) -> None:
     db.commit()
 
 
+V3_SPEAKERS = ["shubh", "aditya", "ritu", "priya", "neha", "rahul", "pooja", "rohan", "simran", "kavya", "amit", "dev",
+               "ishita", "shreya", "ratan", "varun", "manan", "sumit", "roopa", "kabir", "aayan", "ashutosh",
+               "advait", "anand", "tanya", "tarun", "sunny", "mani", "gokul", "vijay", "shruti", "suhani", "mohit",
+               "kavitha", "rehan", "soham", "rupali"]
+
+SAMPLE_TEXT = {
+    "ta-IN": "வணக்கம்! இன்று நம் ஜிம்மில் நாற்பத்தி இரண்டு பேர் வந்தார்கள். இன்றைய வசூல் பன்னிரண்டாயிரம் ரூபாய்.",
+    "hi-IN": "नमस्ते! आज जिम में बयालीस लोग आए। आज का कलेक्शन बारह हज़ार रुपये है।",
+    "te-IN": "నమస్కారం! ఈ రోజు జిమ్‌కి నలభై రెండు మంది వచ్చారు. ఈ రోజు వసూలు పన్నెండు వేల రూపాయలు.",
+    "kn-IN": "ನಮಸ್ಕಾರ! ಇಂದು ಜಿಮ್‌ಗೆ ನಲವತ್ತೆರಡು ಜನ ಬಂದಿದ್ದಾರೆ. ಇಂದಿನ ಸಂಗ್ರಹ ಹನ್ನೆರಡು ಸಾವಿರ ರೂಪಾಯಿ.",
+    "ml-IN": "നമസ്കാരം! ഇന്ന് ജിമ്മിൽ നാൽപ്പത്തിരണ്ട് പേർ വന്നു. ഇന്നത്തെ കളക്ഷൻ പന്ത്രണ്ടായിരം രൂപ.",
+    "en-IN": "Hello! Forty two members checked in today, and today's collection is twelve thousand rupees.",
+}
+
+
+def voice_samples(argv: list[str]) -> None:
+    from pathlib import Path
+
+    from app.core.config import get_settings
+    from app.integrations.ai.sarvam import SarvamClient
+
+    lang = argv[2] if len(argv) > 2 else "ta-IN"
+    speakers = argv[3:] or V3_SPEAKERS
+    client = SarvamClient()
+    out = Path("voice_samples")
+    out.mkdir(exist_ok=True)
+    text = SAMPLE_TEXT.get(lang, SAMPLE_TEXT["en-IN"])
+    model = get_settings().sarvam_tts_model
+    for sp in speakers:
+        body = {"text": text, "language_code": lang, "model": model, "speaker": sp,
+                "speech_sample_rate": 24000, "output_audio_codec": "mp3"}
+        r = client.http.post("/text-to-speech", json=body)
+        if r.status_code >= 400:
+            print(f"{sp}: failed ({r.status_code}) {r.text[:160]}")
+            continue
+        import base64
+        path = out / f"{lang}_{sp}.mp3"
+        path.write_bytes(base64.b64decode(r.json()["audios"][0]))
+        print(f"{sp}: {path}")
+    print("Listen, pick one, then set SARVAM_TTS_SPEAKER=<name> (or SARVAM_TTS_SPEAKERS per language).")
+
+
 def main(argv: list[str]) -> None:
+    if len(argv) > 1 and argv[1] == "voice-samples":
+        voice_samples(argv)
+        return
     cmd = argv[1] if len(argv) > 1 else "help"
     db = SessionLocal()
     try:

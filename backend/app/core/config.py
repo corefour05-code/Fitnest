@@ -70,8 +70,21 @@ class Settings(BaseSettings):
     # Scheduled jobs are triggered by an external scheduler (Render cron) using this token.
     cron_token: str = ""
 
-    # Bootstrap super-admin (only used by the `create-admin` CLI command)
-    voice_provider: str = "none"  # e.g. sarvam — future AI voice assistant, not operational
+    # AI assistant for gym owners (Sarvam AI). Disabled until SARVAM_API_KEY is set.
+    sarvam_api_key: str = ""
+    sarvam_base_url: str = "https://api.sarvam.ai"
+    sarvam_chat_model: str = "sarvam-105b"
+    sarvam_reasoning_effort: str = "low"           # none | low | medium | high: lower is faster
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_tts_model: str = "bulbul:v3"
+    sarvam_tts_speaker: str = "shubh"               # pick one with: python -m app.tasks.run voice-samples
+    sarvam_tts_speakers: dict[str, str] = {}        # optional per-language override, JSON: {"ta-IN": "..."}
+    sarvam_tts_pace: float = 1.0
+    assistant_daily_limit: int = 200                # questions per gym per day
+
+    @property
+    def assistant_enabled(self) -> bool:
+        return bool(self.sarvam_api_key)
 
     @field_validator("database_url")
     @classmethod

@@ -47,6 +47,17 @@ class _OwnerShellState extends ConsumerState<OwnerShell> {
           MoreTab(),
         ]),
       ),
+      // Owner-only AI assistant (chat + voice about this gym's data).
+      floatingActionButton: _tab == 0
+          ? FloatingActionButton.extended(
+              heroTag: 'assistant',
+              onPressed: () => context.push('/assistant'),
+              backgroundColor: FnColors.ink,
+              foregroundColor: FnColors.lime,
+              icon: const Icon(Icons.graphic_eq),
+              label: const Text('Ask AI'),
+            )
+          : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),

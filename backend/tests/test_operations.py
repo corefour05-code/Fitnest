@@ -183,6 +183,6 @@ def test_assistant_tools_respect_permissions(client, db):
         auth_ctx = AuthContext(user=db.get(User, session.user_id), session=session, workspace_id=session.workspace_id)
         return get_tenant(auth_ctx, db)
 
-    assert run_tool(db, ctx_for(owner), "today_collection")["today_collections"] == "800.00"
+    assert run_tool(db, ctx_for(owner), "gym_overview")["collections_today"] == "800.00"
     with pytest.raises(Forbidden):
         run_tool(db, ctx_for(staff), "pending_payments")

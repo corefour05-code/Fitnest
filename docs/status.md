@@ -32,7 +32,7 @@ Last updated 2026-12-13.
 - Client-side checkout UI: the web owner page and the member app can't yet open a gateway checkout.
   This needs the provider's JS/Flutter SDK once credentials exist.
 - Proration when an owner changes SaaS plan mid-period.
-- Voice assistant: only an allow-listed, read-only tool layer exists (`services/assistant_tools.py`).
+- AI assistant for owners (PILOT, not yet verified end to end): chat and voice through Sarvam AI. Built: 12 read-only, allow-listed tools scoped to the owner's own gym; `/api/v1/assistant/{status,chat,voice}`; the app's "Ask AI" screen with a mic. Tested only against a fake Sarvam client. Not yet tested with a real `SARVAM_API_KEY`, real speech, or the quality of Tamil and Hindi answers. See deployment.md section 6.
   There is no endpoint and no provider, and **it is not operational**.
 - Shared rate-limit store: the limiter is per process, which is fine for a single instance.
 - Legal pages: terms and privacy are placeholders and need legal counsel.

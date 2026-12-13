@@ -37,3 +37,5 @@ mobile/android/local.properties
 Thumbs.db
 .idea/
 .vscode/
+backend/voice_samples/
+mobile/android/.kotlin/

@@ -10,14 +10,9 @@ typedef Json = Map<String, dynamic>;
 /// HTTP client with bearer auth and single-flight refresh-token rotation.
 /// The client never sends a role or gym id: the server derives both from the session.
 class ApiClient {
-  ApiClient({required this.tokens, required this.cache, Dio? dio, this.onSessionExpired})
-      : _dio = dio ??
-            Dio(BaseOptions(
-              baseUrl: Env.apiBase,
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 20),
-              headers: {'Accept': 'application/json'},
-            )) {
+  ApiClient({required this.tokens, required this.cache, Dio? dio, Dio? plainDio, this.onSessionExpired})
+      : _dio = dio ?? Dio(_options()),
+        _plain = plainDio ?? Dio(_options()) {
     _dio.interceptors.add(QueuedInterceptorsWrapper(
       onRequest: (options, handler) async {
         if (options.extra['auth'] != false) {
@@ -27,26 +22,47 @@ class ApiClient {
         handler.next(options);
       },
       onError: (err, handler) async {
-        final isAuthCall = err.requestOptions.path.startsWith('/auth/refresh') ||
-            err.requestOptions.path.startsWith('/auth/login');
-        if (err.response?.statusCode == 401 && !isAuthCall && err.requestOptions.extra['retried'] != true) {
-          if (await _refresh()) {
-            final opts = err.requestOptions..extra['retried'] = true;
-            opts.headers['Authorization'] = 'Bearer ${await tokens.accessToken}';
-            try {
-              return handler.resolve(await _dio.fetch(opts));
-            } on DioException catch (e) {
-              return handler.next(e);
-            }
-          }
-          onSessionExpired?.call();
+        final path = err.requestOptions.path;
+        final isAuthCall = path.startsWith('/auth/login') || path.startsWith('/auth/refresh') || path.startsWith('/auth/password');
+        if (err.response?.statusCode != 401 || isAuthCall || err.requestOptions.extra['retried'] == true) {
+          return handler.next(err);
         }
+        // Errors are queued, so concurrent 401s arrive one by one. If an earlier one already rotated the
+        // tokens, just retry with the new access token instead of refreshing again.
+        final sent = '${err.requestOptions.headers['Authorization'] ?? ''}';
+        final current = await tokens.accessToken;
+        final alreadyRefreshed = current != null && sent != 'Bearer $current';
+        if (alreadyRefreshed || await _refresh()) {
+          final opts = err.requestOptions..extra['retried'] = true;
+          // A multipart body is consumed once sent; resend a fresh copy.
+          if (opts.data is FormData) opts.data = (opts.data as FormData).clone();
+          opts.headers['Authorization'] = 'Bearer ${await tokens.accessToken}';
+          try {
+            // Retry on the interceptor-free client: a request issued on _dio from inside this queued
+            // handler would wait behind it forever if it failed.
+            return handler.resolve(await _plain.fetch<dynamic>(opts));
+          } on DioException catch (e) {
+            return handler.next(e);
+          }
+        }
+        onSessionExpired?.call();
         handler.next(err);
       },
     ));
   }
 
+  /// Generous timeouts: a free Render instance can take up to a minute to wake up.
+  static BaseOptions _options() => BaseOptions(
+        baseUrl: Env.apiBase,
+        connectTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 60),
+        headers: {'Accept': 'application/json'},
+      );
+
   final Dio _dio;
+
+  /// Client without interceptors, used for token refresh and retries.
+  final Dio _plain;
   final TokenStorage tokens;
   final ReadCache cache;
   void Function()? onSessionExpired;
@@ -58,14 +74,14 @@ class ApiClient {
     final rt = await tokens.refreshToken;
     if (rt == null) return false;
     try {
-      final res = await _dio.post<Json>('/auth/refresh',
-          data: {'refresh_token': rt}, options: Options(extra: {'auth': false}));
+      final res = await _plain.post<Json>('/auth/refresh', data: {'refresh_token': rt});
       final data = res.data!;
       await tokens.save(access: data['access_token'] as String, refresh: data['refresh_token'] as String);
       onTokens?.call(data);
       return true;
-    } on DioException {
-      await tokens.clear();
+    } on DioException catch (e) {
+      // Only discard the session when the server rejected it; keep it through network blips.
+      if (e.response != null) await tokens.clear();
       return false;
     }
   }
@@ -98,6 +114,13 @@ class ApiClient {
 
   Future<T> post<T>(String path, {Object? body, bool auth = true}) =>
       _wrap<T>(() => _dio.post<dynamic>(path, data: body, options: Options(extra: {'auth': auth})));
+
+  /// Multipart upload (e.g. a voice recording). [receiveTimeout] allows slow AI responses.
+  Future<T> postForm<T>(String path, FormData form, {Duration? receiveTimeout}) => _wrap<T>(() =>
+      _dio.post<dynamic>(path, data: form, options: Options(receiveTimeout: receiveTimeout)));
+
+  Future<T> postSlow<T>(String path, {Object? body, Duration receiveTimeout = const Duration(seconds: 90)}) =>
+      _wrap<T>(() => _dio.post<dynamic>(path, data: body, options: Options(receiveTimeout: receiveTimeout)));
 
   Future<T> patch<T>(String path, {Object? body}) => _wrap<T>(() => _dio.patch<dynamic>(path, data: body));
 
