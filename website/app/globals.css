@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body { @apply bg-white text-ink; }
+  :focus-visible { @apply outline-none ring-2 ring-lime ring-offset-2 ring-offset-white; }
+  ::selection { @apply bg-lime text-ink; }
+}
+
+@layer components {
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.14em] text-muted; }
+  .h-display { @apply font-display font-semibold tracking-tight text-ink; }
+  .card { @apply rounded-md border border-line bg-white shadow-card; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}

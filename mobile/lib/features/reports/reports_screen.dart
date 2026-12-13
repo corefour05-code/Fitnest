@@ -1,0 +1,171 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+import '../../core/network/api_client.dart';
+import '../../core/providers.dart';
+import '../../core/theme/tokens.dart';
+import '../../core/utils/format.dart';
+import '../../core/widgets/bar_chart.dart';
+import '../../core/widgets/widgets.dart';
+import '../authentication/session.dart';
+
+const reportTypes = <(String, String, String)>[
+  ('collections', 'Collections', 'Money received in the period, by method'),
+  ('revenue', 'Revenue', 'Recognized membership revenue vs collections'),
+  ('memberships', 'Memberships', 'New, renewals and plan mix'),
+  ('renewals', 'Renewals', 'Memberships due and renewed'),
+  ('attendance', 'Attendance', 'Check-ins and busiest days'),
+  ('leads', 'Enquiries', 'Leads and conversion'),
+  ('staff-performance', 'Staff performance', 'Registrations and collections by staff'),
+  ('expenses', 'Expenses', 'Spending by category'),
+  ('profit', 'Operating result', 'Collections minus expenses (cash view)'),
+];
+
+typedef ReportQuery = ({String name, String preset});
+
+final reportProvider = FutureProvider.autoDispose.family<Json, ReportQuery>(
+    (ref, q) => ref.watch(apiProvider).get<Json>('/reports/${q.name}', query: {'preset': q.preset}));
+
+/// Reports. Labels follow the backend: collections are cash received, never presented as profit.
+class ReportsScreen extends ConsumerStatefulWidget {
+  const ReportsScreen({super.key});
+
+  @override
+  ConsumerState<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends ConsumerState<ReportsScreen> {
+  String _name = 'collections';
+  String _preset = 'month';
+
+  ReportQuery get _q => (name: _name, preset: _preset);
+
+  Future<void> _export() async {
+    final csv = await runAction(context,
+        () => ref.read(apiProvider).getText('/reports/$_name/export.csv', query: {'preset': _preset}));
+    if (csv == null || !mounted) return;
+    await Clipboard.setData(ClipboardData(text: csv));
+    if (mounted) showSuccess(context, 'CSV copied to clipboard (${csv.split('\n').length - 1} rows)');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ws = ref.watch(workspaceProvider)!;
+    final report = ref.watch(reportProvider(_q));
+    final t = Theme.of(context).textTheme;
+    final meta = reportTypes.firstWhere((r) => r.$1 == _name);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Reports'), actions: [
+        IconButton(tooltip: 'Export CSV', icon: const Icon(Icons.download_outlined), onPressed: _export),
+      ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.lg, FnSpace.lg, FnSpace.xxl), children: [
+        DropdownButtonFormField<String>(
+          value: _name,
+          decoration: const InputDecoration(labelText: 'Report'),
+          items: [for (final (v, l, _) in reportTypes) DropdownMenuItem(value: v, child: Text(l))],
+          onChanged: (v) => setState(() => _name = v!),
+        ),
+        const SizedBox(height: FnSpace.sm),
+        Text(meta.$3, style: t.bodySmall),
+        const SizedBox(height: FnSpace.md),
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'today', label: Text('Today')),
+            ButtonSegment(value: 'week', label: Text('Week')),
+            ButtonSegment(value: 'month', label: Text('Month')),
+            ButtonSegment(value: 'year', label: Text('Year')),
+          ],
+          selected: {_preset},
+          onSelectionChanged: (s) => setState(() => _preset = s.first),
+        ),
+        const SizedBox(height: FnSpace.lg),
+        AsyncView<Json>(
+          value: report,
+          onRetry: () => ref.invalidate(reportProvider(_q)),
+          builder: (d) => ReportBody(data: d, currency: ws.currency),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Generic renderer: summary key/values, an optional monthly chart, and breakdown tables.
+class ReportBody extends StatelessWidget {
+  const ReportBody({super.key, required this.data, required this.currency});
+
+  final Json data;
+  final String currency;
+
+  static final _decimal = RegExp(r'^-?\d+\.\d{2}$');
+
+  String _fmt(Object? v) {
+    if (v == null) return '—';
+    if (v is String && _decimal.hasMatch(v)) return money(v, currency: currency);
+    if (v is num) return NumberFormat.decimalPattern('en_IN').format(v);
+    if (v is String && DateTime.tryParse(v) != null && v.length == 10) return dateLabel(v);
+    return '$v';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final summary = (data['summary'] as Map?)?.cast<String, dynamic>();
+    final monthly = (data['monthly'] as List?)?.cast<Json>();
+    final tables = <String, List<Json>>{
+      for (final e in data.entries)
+        if (e.value is List && e.key != 'monthly' && (e.value as List).isNotEmpty && (e.value as List).first is Map)
+          e.key: (e.value as List).cast<Json>(),
+    };
+    final hasContent = (summary?.isNotEmpty ?? false) || tables.isNotEmpty;
+    if (!hasContent) return const EmptyState(icon: Icons.bar_chart, title: 'No data for this period');
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (summary != null && summary.isNotEmpty)
+        ListCard(children: [for (final e in summary.entries) KeyValueRow(titleCase(e.key), _fmt(e.value))]),
+      if (data['notes'] is String) ...[
+        const SizedBox(height: FnSpace.sm),
+        Text(data['notes'] as String, style: t.bodySmall),
+      ],
+      if (monthly != null && monthly.isNotEmpty) ...[
+        const SectionHeader('Monthly collections'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(FnSpace.lg),
+            child: SimpleBarChart(
+              values: [for (final m in monthly) toNum(m['collections'])],
+              labels: [for (final m in monthly) DateFormat('MMM').format(DateTime.parse('${m['month']}-01'))],
+              format: (v) => money(v, currency: currency),
+            ),
+          ),
+        ),
+      ],
+      for (final e in tables.entries) ...[
+        SectionHeader(titleCase(e.key)),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              headingTextStyle: t.labelSmall,
+              dataTextStyle: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+              columnSpacing: FnSpace.xl,
+              columns: [
+                for (final k in e.value.first.keys.where((k) => !k.endsWith('_id') && k != 'id'))
+                  DataColumn(label: Text(titleCase(k).toUpperCase())),
+              ],
+              rows: [
+                for (final row in e.value.take(200))
+                  DataRow(cells: [
+                    for (final k in row.keys.where((k) => !k.endsWith('_id') && k != 'id')) DataCell(Text(_fmt(row[k]))),
+                  ]),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ]);
+  }
+}

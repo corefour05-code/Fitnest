@@ -1,0 +1,17 @@
+fastapi==0.115.8
+uvicorn[standard]==0.34.0
+SQLAlchemy==2.0.38
+alembic==1.14.1
+pydantic==2.10.6
+pydantic-settings==2.7.1
+email-validator==2.2.0
+psycopg2-binary==2.9.10
+argon2-cffi==23.1.0
+PyJWT==2.10.1
+httpx==0.28.1
+python-dateutil==2.9.0.post0
+python-multipart==0.0.20
+tzdata==2025.1
+# Optional integrations (installed in production image; awaiting credentials)
+firebase-admin==6.6.0
+boto3==1.36.11
