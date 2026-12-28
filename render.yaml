@@ -4,6 +4,7 @@ services:
     name: fitnest-api
     runtime: docker
     rootDir: backend
+    region: singapore        # same region as the Neon database: every query is a network round trip
     plan: free               # testing: free instances sleep after ~15 min idle (first request ~1 min). Use starter+ for launch.
     healthCheckPath: /health
     envVars:

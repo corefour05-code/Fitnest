@@ -6,7 +6,12 @@ import '../../core/widgets/widgets.dart';
 
 /// Charcoal brand header with a light form sheet below — shared by all auth screens.
 class AuthLayout extends StatelessWidget {
-  const AuthLayout({super.key, required this.title, this.subtitle, required this.child, this.showBack = false});
+  const AuthLayout(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      required this.child,
+      this.showBack = false});
 
   final String title;
   final String? subtitle;
@@ -22,7 +27,8 @@ class AuthLayout extends StatelessWidget {
         bottom: false,
         child: Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(FnSpace.xl, FnSpace.lg, FnSpace.xl, FnSpace.xl),
+            padding: const EdgeInsets.fromLTRB(
+                FnSpace.xl, FnSpace.lg, FnSpace.xl, FnSpace.xl),
             child: Row(children: [
               if (showBack)
                 IconButton(
@@ -38,22 +44,28 @@ class AuthLayout extends StatelessWidget {
               width: double.infinity,
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.surface,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(FnRadius.lg + 4)),
+                borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(FnRadius.lg + 4)),
               ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(FnSpace.xl, FnSpace.xxl, FnSpace.xl, FnSpace.xl),
+                padding: const EdgeInsets.fromLTRB(
+                    FnSpace.xl, FnSpace.xxl, FnSpace.xl, FnSpace.xl),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 440),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text(title, style: t.headlineMedium),
-                      if (subtitle != null) ...[
-                        const SizedBox(height: FnSpace.sm),
-                        Text(subtitle!, style: t.bodyMedium?.copyWith(color: FnColors.muted)),
-                      ],
-                      const SizedBox(height: FnSpace.xl),
-                      child,
-                    ]),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(title, style: t.headlineMedium),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: FnSpace.sm),
+                            Text(subtitle!,
+                                style: t.bodyMedium
+                                    ?.copyWith(color: FnColors.muted)),
+                          ],
+                          const SizedBox(height: FnSpace.xl),
+                          child,
+                        ]),
                   ),
                 ),
               ),
@@ -82,7 +94,10 @@ class InlineError extends StatelessWidget {
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Icon(Icons.error_outline, size: 18, color: FnColors.danger),
           const SizedBox(width: FnSpace.sm),
-          Expanded(child: Text(message, style: const TextStyle(color: FnColors.danger, fontSize: 13))),
+          Expanded(
+              child: Text(message,
+                  style:
+                      const TextStyle(color: FnColors.danger, fontSize: 13))),
         ]),
       );
 }

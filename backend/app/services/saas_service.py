@@ -174,6 +174,60 @@ def create_checkout(db: Session, gym: Gym, actor: User, plan_code: str, cycle: s
     return {"invoice_no": invoice_no, "provider": provider.name, "checkout": order.checkout}
 
 
+def simulate_paid_checkout(db: Session, gym: Gym, actor: User, plan_code: str, cycle: str) -> dict:
+    """Simulated SaaS subscription payment for testing while no live gateway is connected.
+
+    Refuses to run when a real PAYMENT_PROVIDER is configured (unless SIMULATED_PAYMENTS_ENABLED=true).
+    """
+    from app.core.config import get_settings
+    if not get_settings().allow_simulated_payments:
+        raise AppError("Simulated payments are disabled when a live payment gateway is active.",
+                       code="simulation_disabled")
+    plan = db.scalar(select(SaasPlan).where(SaasPlan.code == plan_code, SaasPlan.is_active.is_(True)))
+    if not plan:
+        raise NotFound("Plan not found")
+    if plan.max_members is not None:
+        count = db.scalar(select(func.count()).select_from(GymMember)
+                          .where(GymMember.gym_id == gym.id, GymMember.is_archived.is_(False)))
+        if count > plan.max_members:
+            raise AppError("Your current member count exceeds this plan's limit", code="plan_limit_exceeded")
+    amount = _price(plan, cycle)
+    now = utcnow()
+    invoice_no = f"SIM-{now:%Y%m}-{secrets.token_hex(4).upper()}"
+    inv = SaasInvoice(
+        gym_id=gym.id,
+        plan_id=plan.id,
+        invoice_no=invoice_no,
+        billing_cycle=cycle,
+        amount=amount,
+        currency=plan.currency,
+        status="paid",
+        provider="simulation",
+        provider_order_id=f"sim_order_{secrets.token_hex(8)}",
+        provider_payment_id=f"sim_pay_{secrets.token_hex(8)}",
+        paid_at=now,
+    )
+    db.add(inv)
+    sub = db.scalar(select(GymSubscription).where(GymSubscription.gym_id == gym.id).with_for_update())
+    apply_paid_period(db, sub, plan, cycle)
+    audit(db, action="saas.payment_simulated", entity_type="saas_invoice", entity_id=inv.invoice_no,
+          gym_id=gym.id, actor_user_id=actor.id,
+          changes={"plan": plan.code, "cycle": cycle, "amount": amount, "period_end": sub.current_period_end})
+    db.commit()
+    return {
+        "invoice_no": invoice_no,
+        "provider": "simulation",
+        "status": "paid",
+        "amount": amount,
+        "currency": plan.currency,
+        "plan_code": plan.code,
+        "plan_name": plan.name,
+        "billing_cycle": cycle,
+        "current_period_end": sub.current_period_end,
+        "simulated": True,
+    }
+
+
 def apply_paid_period(db: Session, sub: GymSubscription, plan: SaasPlan, cycle: str) -> None:
     now = utcnow()
     eff = effective_saas_status(sub, now)

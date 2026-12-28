@@ -23,7 +23,10 @@ class SaasPlan(IdMixin, TimestampMixin, Base):
     trial_days: Mapped[int] = mapped_column(Integer, default=0)
     max_members: Mapped[int | None] = mapped_column(Integer)  # None = unlimited
     max_staff: Mapped[int | None] = mapped_column(Integer)
-    features: Mapped[list] = mapped_column(JSONType, default=list)
+    features: Mapped[list] = mapped_column(JSONType, default=list)  # marketing bullet points (display only)
+    # What the plan unlocks (codes from app.core.entitlements.FEATURES) and monthly usage allowances.
+    feature_flags: Mapped[list] = mapped_column(JSONType, default=list)
+    quotas: Mapped[dict] = mapped_column(JSONType, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_public: Mapped[bool] = mapped_column(Boolean, default=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
@@ -84,3 +87,14 @@ class WebhookEvent(IdMixin, TimestampMixin, Base):
     event_type: Mapped[str] = mapped_column(String(80))
     payload: Mapped[dict] = mapped_column(JSONType)
     processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class UsageCounter(IdMixin, TimestampMixin, Base):
+    """Metered usage per gym per calendar month (e.g. AI assistant questions)."""
+    __tablename__ = "usage_counters"
+    __table_args__ = (UniqueConstraint("gym_id", "metric", "period", name="usage_counter_unique"),)
+
+    gym_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("gyms.id", ondelete="RESTRICT"), index=True)
+    metric: Mapped[str] = mapped_column(String(40))
+    period: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    count: Mapped[int] = mapped_column(Integer, default=0)

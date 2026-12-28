@@ -5,7 +5,12 @@ import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 
 class Workspace {
-  Workspace({required this.id, required this.gymId, required this.gymName, required this.role, this.logoUrl});
+  Workspace(
+      {required this.id,
+      required this.gymId,
+      required this.gymName,
+      required this.role,
+      this.logoUrl});
 
   factory Workspace.fromJson(Json j) => Workspace(
         id: j['id'] as String,
@@ -30,6 +35,10 @@ class ActiveWorkspace extends Workspace {
         onboardingCompleted = j['onboarding_completed'] as bool? ?? true,
         currency = j['currency'] as String? ?? 'INR',
         memberId = j['member_id'] as String?,
+        planCode = j['plan_code'] as String?,
+        planName = j['plan_name'] as String?,
+        features = Set<String>.from((j['features'] as List?) ?? const []),
+        isTrainer = j['is_trainer'] as bool? ?? false,
         super(
           id: j['id'] as String,
           gymId: j['gym_id'] as String,
@@ -44,8 +53,19 @@ class ActiveWorkspace extends Workspace {
   final bool onboardingCompleted;
   final String currency;
   final String? memberId;
+  final String? planCode;
+  final String? planName;
+
+  /// Plan features this gym has (workouts, expenses, ai_assistant ...). Members/staff are never limited.
+  final Set<String> features;
+
+  /// Staff or owner with at least one assigned client.
+  final bool isTrainer;
 
   bool get isOwner => role == 'owner';
+
+  /// UI convenience only: the API enforces plan features too.
+  bool hasFeature(String feature) => features.contains(feature);
 
   /// UI convenience only — every action is re-authorised by the backend.
   bool can(String permission) => isOwner || permissions.contains(permission);
@@ -71,8 +91,12 @@ class Me {
       email: u['email'] as String?,
       phone: u['phone'] as String?,
       mustChangePassword: u['must_change_password'] as bool? ?? false,
-      workspaces: (j['workspaces'] as List).map((w) => Workspace.fromJson(w as Json)).toList(),
-      active: j['active_workspace'] == null ? null : ActiveWorkspace.fromJson(j['active_workspace'] as Json),
+      workspaces: (j['workspaces'] as List)
+          .map((w) => Workspace.fromJson(w as Json))
+          .toList(),
+      active: j['active_workspace'] == null
+          ? null
+          : ActiveWorkspace.fromJson(j['active_workspace'] as Json),
       home: j['home'] as String,
     );
   }
@@ -105,7 +129,8 @@ class SessionController extends Notifier<SessionState> {
   SessionState build() {
     final api = ref.read(apiProvider);
     api.onSessionExpired = () => _signedOut();
-    api.onTokens = (data) => state = SessionState(AuthStatus.signedIn, Me.fromJson(data['me'] as Json));
+    api.onTokens = (data) => state =
+        SessionState(AuthStatus.signedIn, Me.fromJson(data['me'] as Json));
     return const SessionState(AuthStatus.unknown);
   }
 
@@ -138,12 +163,14 @@ class SessionController extends Notifier<SessionState> {
   Future<void> login(String identifier, String password) async {
     await ref.read(readCacheProvider).clear();
     final data = await _api.post<Json>('/auth/login',
-        body: {'identifier': identifier.trim(), 'password': password}, auth: false);
+        body: {'identifier': identifier.trim(), 'password': password},
+        auth: false);
     await _applyTokens(data);
   }
 
   Future<void> selectWorkspace(String workspaceId) async {
-    final data = await _api.post<Json>('/auth/workspace', body: {'workspace_id': workspaceId});
+    final data = await _api
+        .post<Json>('/auth/workspace', body: {'workspace_id': workspaceId});
     await ref.read(readCacheProvider).clear();
     await _applyTokens(data);
   }
@@ -170,10 +197,13 @@ class SessionController extends Notifier<SessionState> {
   }
 }
 
-final sessionProvider = NotifierProvider<SessionController, SessionState>(SessionController.new);
+final sessionProvider =
+    NotifierProvider<SessionController, SessionState>(SessionController.new);
 
 /// The current workspace; screens below the role shells can rely on it being present.
-final workspaceProvider = Provider<ActiveWorkspace?>((ref) => ref.watch(sessionProvider).me?.active);
+final workspaceProvider =
+    Provider<ActiveWorkspace?>((ref) => ref.watch(sessionProvider).me?.active);
 
 /// Cache scope so offline data is never shown across workspaces.
-final cacheScopeProvider = Provider<String>((ref) => ref.watch(workspaceProvider)?.id ?? 'none');
+final cacheScopeProvider =
+    Provider<String>((ref) => ref.watch(workspaceProvider)?.id ?? 'none');

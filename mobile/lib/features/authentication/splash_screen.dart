@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/env.dart';
 import '../../core/theme/tokens.dart';
-import '../../core/widgets/widgets.dart';
+import '../../core/widgets/brand.dart';
 import 'session.dart';
 
 /// Restores the session; the router then sends the user to the dashboard the backend chose.
@@ -23,7 +23,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => ref.read(sessionProvider.notifier).bootstrap());
+    // Short head start so the brand animation is seen; the session check itself usually takes longer.
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) ref.read(sessionProvider.notifier).bootstrap();
+    });
     // The server may be waking up; tell the user instead of looking frozen.
     _timer = Timer(const Duration(seconds: 4), () {
       if (mounted) setState(() => _slow = true);
@@ -41,7 +44,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         backgroundColor: FnColors.ink,
         body: Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const FnWordmark(name: Env.appName, light: true, size: 26),
+            const AnimatedBrand(name: Env.appName),
             const SizedBox(height: FnSpace.xxl),
             AnimatedOpacity(
               opacity: _slow ? 1 : 0,
@@ -50,11 +53,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
                 const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: FnColors.lime),
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: FnColors.lime),
                 ),
                 const SizedBox(height: FnSpace.md),
                 Text('Connecting to the server…',
-                    style: TextStyle(color: FnColors.white.withValues(alpha: 0.7), fontSize: 13)),
+                    style: TextStyle(
+                        color: FnColors.white.withValues(alpha: 0.7),
+                        fontSize: 13)),
               ]),
             ),
           ]),

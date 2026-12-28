@@ -13,17 +13,24 @@ import '../authentication/auth_layout.dart';
 import '../authentication/session.dart';
 import '../payments/record_payment_sheet.dart';
 
-final staffListProvider = FutureProvider.autoDispose<List<Json>>(
-    (ref) async => (await ref.watch(apiProvider).get<List<dynamic>>('/staff')).cast<Json>());
+final staffListProvider = FutureProvider.autoDispose<List<Json>>((ref) async =>
+    (await ref.watch(apiProvider).get<List<dynamic>>('/staff')).cast<Json>());
 
 final permissionCatalogProvider = FutureProvider.autoDispose<List<Json>>(
-    (ref) async => (await ref.watch(apiProvider).get<List<dynamic>>('/staff/permissions/catalog')).cast<Json>());
+    (ref) async => (await ref
+            .watch(apiProvider)
+            .get<List<dynamic>>('/staff/permissions/catalog'))
+        .cast<Json>());
 
-final leavesProvider = FutureProvider.autoDispose<List<Json>>(
-    (ref) async => (await ref.watch(apiProvider).get<List<dynamic>>('/staff/leaves')).cast<Json>());
+final leavesProvider = FutureProvider.autoDispose<List<Json>>((ref) async =>
+    (await ref.watch(apiProvider).get<List<dynamic>>('/staff/leaves'))
+        .cast<Json>());
 
-final payrollProvider = FutureProvider.autoDispose.family<List<Json>, String>((ref, month) async =>
-    (await ref.watch(apiProvider).get<List<dynamic>>('/staff/payroll', query: {'period_month': month})).cast<Json>());
+final payrollProvider = FutureProvider.autoDispose.family<List<Json>, String>(
+    (ref, month) async => (await ref.watch(apiProvider).get<List<dynamic>>(
+            '/staff/payroll',
+            query: {'period_month': month}))
+        .cast<Json>());
 
 /// Staff, permissions, leave approvals and payroll. Most actions are owner-only (enforced by the API).
 class StaffManagementScreen extends ConsumerWidget {
@@ -38,7 +45,13 @@ class StaffManagementScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Staff'),
-          bottom: owner ? const TabBar(tabs: [Tab(text: 'Team'), Tab(text: 'Leave'), Tab(text: 'Payroll')]) : null,
+          bottom: owner
+              ? const TabBar(tabs: [
+                  Tab(text: 'Team'),
+                  Tab(text: 'Leave'),
+                  Tab(text: 'Payroll')
+                ])
+              : null,
         ),
         floatingActionButton: owner && ws.writeAllowed
             ? FloatingActionButton.extended(
@@ -48,13 +61,16 @@ class StaffManagementScreen extends ConsumerWidget {
                 label: const Text('Add staff'),
                 onPressed: () async {
                   final ok = await showModalBottomSheet<bool>(
-                      context: context, isScrollControlled: true, builder: (_) => const _StaffForm());
+                      context: context,
+                      isScrollControlled: true,
+                      builder: (_) => const _StaffForm());
                   if (ok == true) ref.invalidate(staffListProvider);
                 },
               )
             : null,
         body: owner
-            ? const TabBarView(children: [_TeamTab(), _LeaveTab(), _PayrollTab()])
+            ? const TabBarView(
+                children: [_TeamTab(), _LeaveTab(), _PayrollTab()])
             : const _TeamTab(),
       ),
     );
@@ -75,25 +91,34 @@ class _TeamTab extends ConsumerWidget {
         value: staff,
         onRetry: () => ref.invalidate(staffListProvider),
         isEmpty: (l) => l.isEmpty,
-        empty: const EmptyState(icon: Icons.badge_outlined, title: 'No staff yet',
-            body: 'Add trainers and front-desk staff and choose what each can access.'),
+        empty: const EmptyState(
+            icon: Icons.badge_outlined,
+            title: 'No staff yet',
+            body:
+                'Add trainers and front-desk staff and choose what each can access.'),
         builder: (list) => ListView.separated(
-          padding: const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.lg, FnSpace.lg, 96),
+          padding:
+              const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.lg, FnSpace.lg, 96),
           itemCount: list.length,
           separatorBuilder: (_, __) => const SizedBox(height: FnSpace.sm),
           itemBuilder: (_, i) {
             final s = list[i];
             return Card(
               child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: FnSpace.lg, vertical: FnSpace.xs),
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: FnSpace.lg, vertical: FnSpace.xs),
                 leading: Avatar(s['full_name'] as String),
                 title: Text(s['full_name'] as String),
-                subtitle: Text('${s['job_title']} · ${(s['permissions'] as List).length} permissions', style: t.bodySmall),
+                subtitle: Text(
+                    '${s['job_title']} · ${(s['permissions'] as List).length} permissions',
+                    style: t.bodySmall),
                 trailing: StatusBadge(s['employment_status'] as String),
                 onTap: ws.isOwner && ws.writeAllowed
                     ? () async {
                         await showModalBottomSheet<void>(
-                            context: context, isScrollControlled: true, builder: (_) => _StaffDetail(staff: s));
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) => _StaffDetail(staff: s));
                         ref.invalidate(staffListProvider);
                       }
                     : null,
@@ -150,18 +175,28 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
           barrierDismissible: false,
           builder: (d) => AlertDialog(
             title: const Text('Staff account created'),
-            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Share these sign-in details. The password is shown only once and must be changed at first sign-in.'),
-              const SizedBox(height: FnSpace.md),
-              SelectableText('Login: ${_phone.text.trim()}\nTemporary password: $pw',
-                  style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600)),
-            ]),
+            content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                      'Share these sign-in details. The password is shown only once and must be changed at first sign-in.'),
+                  const SizedBox(height: FnSpace.md),
+                  SelectableText(
+                      'Login: ${_phone.text.trim()}\nTemporary password: $pw',
+                      style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600)),
+                ]),
             actions: [
               TextButton(
-                onPressed: () => Clipboard.setData(ClipboardData(text: 'Login: ${_phone.text.trim()}\nTemporary password: $pw')),
+                onPressed: () => Clipboard.setData(ClipboardData(
+                    text:
+                        'Login: ${_phone.text.trim()}\nTemporary password: $pw')),
                 child: const Text('Copy'),
               ),
-              FilledButton(onPressed: () => Navigator.pop(d), child: const Text('Done')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(d), child: const Text('Done')),
             ],
           ),
         );
@@ -176,35 +211,61 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(FnSpace.xl, 0, FnSpace.xl, FnSpace.xl),
+          padding:
+              const EdgeInsets.fromLTRB(FnSpace.xl, 0, FnSpace.xl, FnSpace.xl),
           child: Form(
             key: _form,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Add staff', style: Theme.of(context).textTheme.titleLarge),
-              Text('Default access: view and register members, record attendance, manage enquiries. Adjust after creating.',
-                  style: Theme.of(context).textTheme.bodySmall),
-              const SizedBox(height: FnSpace.lg),
-              if (_error != null) InlineError(_error!),
-              TextFormField(controller: _name, textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Full name'), validator: (v) => Validators.required(v, 'Name')),
-              const SizedBox(height: FnSpace.md),
-              TextFormField(controller: _phone, keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Mobile number'), validator: Validators.phone),
-              const SizedBox(height: FnSpace.md),
-              TextFormField(controller: _email, keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email (optional)'), validator: Validators.optionalEmail),
-              const SizedBox(height: FnSpace.md),
-              TextFormField(controller: _title, decoration: const InputDecoration(labelText: 'Job title'),
-                  validator: (v) => (v ?? '').trim().length < 2 ? 'Required' : null),
-              const SizedBox(height: FnSpace.md),
-              TextFormField(controller: _salary, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Monthly salary'),
-                  validator: (v) => Validators.amount(v, allowZero: true)),
-              const SizedBox(height: FnSpace.xl),
-              FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Create staff account')),
-            ]),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Add staff',
+                      style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                      'Default access: view and register members, record attendance, manage enquiries. Adjust after creating.',
+                      style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: FnSpace.lg),
+                  if (_error != null) InlineError(_error!),
+                  TextFormField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(labelText: 'Full name'),
+                      validator: (v) => Validators.required(v, 'Name')),
+                  const SizedBox(height: FnSpace.md),
+                  TextFormField(
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      decoration:
+                          const InputDecoration(labelText: 'Mobile number'),
+                      validator: Validators.phone),
+                  const SizedBox(height: FnSpace.md),
+                  TextFormField(
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration:
+                          const InputDecoration(labelText: 'Email (optional)'),
+                      validator: Validators.optionalEmail),
+                  const SizedBox(height: FnSpace.md),
+                  TextFormField(
+                      controller: _title,
+                      decoration: const InputDecoration(labelText: 'Job title'),
+                      validator: (v) =>
+                          (v ?? '').trim().length < 2 ? 'Required' : null),
+                  const SizedBox(height: FnSpace.md),
+                  TextFormField(
+                      controller: _salary,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration:
+                          const InputDecoration(labelText: 'Monthly salary'),
+                      validator: (v) => Validators.amount(v, allowZero: true)),
+                  const SizedBox(height: FnSpace.xl),
+                  FilledButton(
+                      onPressed: _busy ? null : _save,
+                      child: Text(_busy ? 'Saving…' : 'Create staff account')),
+                ]),
           ),
         ),
       );
@@ -221,7 +282,8 @@ class _StaffDetail extends ConsumerStatefulWidget {
 }
 
 class _StaffDetailState extends ConsumerState<_StaffDetail> {
-  late final Set<String> _perms = Set<String>.from(widget.staff['permissions'] as List);
+  late final Set<String> _perms =
+      Set<String>.from(widget.staff['permissions'] as List);
   late String _status = widget.staff['employment_status'] as String;
   bool _busy = false;
 
@@ -231,9 +293,11 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
     final id = widget.staff['id'];
     final ok = await runAction(context, () async {
       if (_status != widget.staff['employment_status']) {
-        await api.patch<Json>('/staff/$id', body: {'employment_status': _status});
+        await api
+            .patch<Json>('/staff/$id', body: {'employment_status': _status});
       }
-      await api.put<Json>('/staff/$id/permissions', body: {'permissions': _perms.toList()});
+      await api.put<Json>('/staff/$id/permissions',
+          body: {'permissions': _perms.toList()});
       return true;
     }, success: 'Staff updated');
     if (!mounted) return;
@@ -250,59 +314,74 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
       heightFactor: 0.9,
       child: Column(children: [
         Expanded(
-          child: ListView(padding: const EdgeInsets.symmetric(horizontal: FnSpace.xl), children: [
-            Text(s['full_name'] as String, style: t.titleLarge),
-            Text('${s['job_title']} · ${s['phone'] ?? ''}', style: t.bodySmall),
-            const SizedBox(height: FnSpace.lg),
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 'active', label: Text('Active')),
-                ButtonSegment(value: 'on_leave', label: Text('On leave')),
-                ButtonSegment(value: 'exited', label: Text('Exited')),
-              ],
-              selected: {_status},
-              onSelectionChanged: (v) => setState(() => _status = v.first),
-            ),
-            if (_status == 'exited')
-              Padding(
-                padding: const EdgeInsets.only(top: FnSpace.sm),
-                child: Text('Exited staff lose app access immediately. Their history is kept.', style: t.bodySmall),
-              ),
-            const SectionHeader('Permissions'),
-            AsyncView<List<Json>>(
-              value: catalog,
-              onRetry: () => ref.invalidate(permissionCatalogProvider),
-              builder: (list) {
-                final byCat = <String, List<Json>>{};
-                for (final p in list) {
-                  byCat.putIfAbsent(p['category'] as String, () => []).add(p);
-                }
-                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final e in byCat.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: FnSpace.md, bottom: FnSpace.xs),
-                      child: Text(titleCase(e.key), style: t.titleSmall),
-                    ),
-                    for (final p in e.value)
-                      CheckboxListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        value: _perms.contains(p['code']),
-                        title: Text(p['description'] as String),
-                        onChanged: (v) => setState(() => v! ? _perms.add(p['code'] as String) : _perms.remove(p['code'])),
-                      ),
+          child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: FnSpace.xl),
+              children: [
+                Text(s['full_name'] as String, style: t.titleLarge),
+                Text('${s['job_title']} · ${s['phone'] ?? ''}',
+                    style: t.bodySmall),
+                const SizedBox(height: FnSpace.lg),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'active', label: Text('Active')),
+                    ButtonSegment(value: 'on_leave', label: Text('On leave')),
+                    ButtonSegment(value: 'exited', label: Text('Exited')),
                   ],
-                ]);
-              },
-            ),
-          ]),
+                  selected: {_status},
+                  onSelectionChanged: (v) => setState(() => _status = v.first),
+                ),
+                if (_status == 'exited')
+                  Padding(
+                    padding: const EdgeInsets.only(top: FnSpace.sm),
+                    child: Text(
+                        'Exited staff lose app access immediately. Their history is kept.',
+                        style: t.bodySmall),
+                  ),
+                const SectionHeader('Permissions'),
+                AsyncView<List<Json>>(
+                  value: catalog,
+                  onRetry: () => ref.invalidate(permissionCatalogProvider),
+                  builder: (list) {
+                    final byCat = <String, List<Json>>{};
+                    for (final p in list) {
+                      byCat
+                          .putIfAbsent(p['category'] as String, () => [])
+                          .add(p);
+                    }
+                    return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final e in byCat.entries) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                  top: FnSpace.md, bottom: FnSpace.xs),
+                              child:
+                                  Text(titleCase(e.key), style: t.titleSmall),
+                            ),
+                            for (final p in e.value)
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                value: _perms.contains(p['code']),
+                                title: Text(p['description'] as String),
+                                onChanged: (v) => setState(() => v!
+                                    ? _perms.add(p['code'] as String)
+                                    : _perms.remove(p['code'])),
+                              ),
+                          ],
+                        ]);
+                  },
+                ),
+              ]),
         ),
         Padding(
           padding: const EdgeInsets.all(FnSpace.lg),
           child: SizedBox(
             width: double.infinity,
-            child: FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save changes')),
+            child: FilledButton(
+                onPressed: _busy ? null : _save,
+                child: Text(_busy ? 'Saving…' : 'Save changes')),
           ),
         ),
       ]),
@@ -325,7 +404,8 @@ class _LeaveTab extends ConsumerWidget {
         value: leaves,
         onRetry: () => ref.invalidate(leavesProvider),
         isEmpty: (l) => l.isEmpty,
-        empty: const EmptyState(icon: Icons.beach_access_outlined, title: 'No leave requests'),
+        empty: const EmptyState(
+            icon: Icons.beach_access_outlined, title: 'No leave requests'),
         builder: (list) => ListView.separated(
           padding: const EdgeInsets.all(FnSpace.lg),
           itemCount: list.length,
@@ -333,8 +413,11 @@ class _LeaveTab extends ConsumerWidget {
           itemBuilder: (_, i) {
             final l = list[i];
             Future<void> decide(String status) async {
-              await runAction(context,
-                  () => ref.read(apiProvider).post<Json>('/staff/leaves/${l['id']}/decision', body: {'status': status}),
+              await runAction(
+                  context,
+                  () => ref.read(apiProvider).post<Json>(
+                      '/staff/leaves/${l['id']}/decision',
+                      body: {'status': status}),
                   success: 'Leave $status');
               ref.invalidate(leavesProvider);
             }
@@ -342,20 +425,32 @@ class _LeaveTab extends ConsumerWidget {
             return Card(
               child: Padding(
                 padding: const EdgeInsets.all(FnSpace.lg),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(child: Text('${names[l['staff_id']] ?? 'Staff'}', style: t.titleSmall)),
-                    StatusBadge(l['status'] as String),
-                  ]),
-                  Text('${titleCase(l['leave_type'] as String)} · ${dateLabel(l['start_date'])} – ${dateLabel(l['end_date'])}',
-                      style: t.bodySmall),
-                  if (l['reason'] != null) Text(l['reason'] as String, style: t.bodySmall),
-                  if (l['status'] == 'pending')
-                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      TextButton(onPressed: () => decide('rejected'), child: const Text('Reject')),
-                      FilledButton(onPressed: () => decide('approved'), child: const Text('Approve')),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Expanded(
+                            child: Text('${names[l['staff_id']] ?? 'Staff'}',
+                                style: t.titleSmall)),
+                        StatusBadge(l['status'] as String),
+                      ]),
+                      Text(
+                          '${titleCase(l['leave_type'] as String)} · ${dateLabel(l['start_date'])} – ${dateLabel(l['end_date'])}',
+                          style: t.bodySmall),
+                      if (l['reason'] != null)
+                        Text(l['reason'] as String, style: t.bodySmall),
+                      if (l['status'] == 'pending')
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              TextButton(
+                                  onPressed: () => decide('rejected'),
+                                  child: const Text('Reject')),
+                              FilledButton(
+                                  onPressed: () => decide('approved'),
+                                  child: const Text('Approve')),
+                            ]),
                     ]),
-                ]),
               ),
             );
           },
@@ -379,20 +474,25 @@ class _PayrollTabState extends ConsumerState<_PayrollTab> {
 
   Future<void> _generate(List<Json> staff, List<Json> existing) async {
     final done = existing.map((p) => p['staff_id']).toSet();
-    final todo = staff.where((s) => !done.contains(s['id']) && s['employment_status'] != 'exited').toList();
+    final todo = staff
+        .where((s) =>
+            !done.contains(s['id']) && s['employment_status'] != 'exited')
+        .toList();
     if (todo.isEmpty) {
       showSuccess(context, 'Payroll already prepared for everyone this month');
       return;
     }
     final ok = await confirmAction(context,
         title: 'Prepare payroll',
-        message: 'Create $_key payroll entries for ${todo.length} staff at their monthly salary? You can add incentives later by preparing entries individually.',
+        message:
+            'Create $_key payroll entries for ${todo.length} staff at their monthly salary? You can add incentives later by preparing entries individually.',
         confirmLabel: 'Prepare');
     if (!ok || !mounted) return;
     final api = ref.read(apiProvider);
     await runAction(context, () async {
       for (final s in todo) {
-        await api.post<Json>('/staff/payroll', body: {'staff_id': s['id'], 'period_month': _key});
+        await api.post<Json>('/staff/payroll',
+            body: {'staff_id': s['id'], 'period_month': _key});
       }
     }, success: 'Payroll prepared');
     ref.invalidate(payrollProvider(_key));
@@ -408,65 +508,92 @@ class _PayrollTabState extends ConsumerState<_PayrollTab> {
     return Column(children: [
       Row(children: [
         IconButton(
-            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month - 1)),
+            onPressed: () => setState(
+                () => _month = DateTime(_month.year, _month.month - 1)),
             icon: const Icon(Icons.chevron_left)),
-        Expanded(child: Text(DateFormat('MMMM yyyy').format(_month), textAlign: TextAlign.center, style: t.titleSmall)),
+        Expanded(
+            child: Text(DateFormat('MMMM yyyy').format(_month),
+                textAlign: TextAlign.center, style: t.titleSmall)),
         IconButton(
-            onPressed: () => setState(() => _month = DateTime(_month.year, _month.month + 1)),
+            onPressed: () => setState(
+                () => _month = DateTime(_month.year, _month.month + 1)),
             icon: const Icon(Icons.chevron_right)),
       ]),
       Expanded(
         child: AsyncView<List<Json>>(
           value: rows,
           onRetry: () => ref.invalidate(payrollProvider(_key)),
-          builder: (list) => ListView(padding: const EdgeInsets.fromLTRB(FnSpace.lg, 0, FnSpace.lg, 96), children: [
-            if (ws.writeAllowed)
-              OutlinedButton.icon(
-                icon: const Icon(Icons.playlist_add, size: 18),
-                label: const Text('Prepare payroll for this month'),
-                onPressed: () => _generate(staff, list),
-              ),
-            const SizedBox(height: FnSpace.md),
-            if (list.isEmpty)
-              const EmptyState(icon: Icons.account_balance_outlined, title: 'No payroll for this month')
-            else
-              ListCard(children: [
-                for (final p in list)
-                  ListTile(
-                    title: Text('${names[p['staff_id']] ?? 'Staff'}'),
-                    subtitle: Text(
-                      'Base ${money(p['base_salary'], currency: ws.currency)} + ${money(p['incentives'], currency: ws.currency)}'
-                      ' − ${money(p['deductions'], currency: ws.currency)}',
-                      style: t.bodySmall,
-                    ),
-                    trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Text(money(p['net_amount'], currency: ws.currency), style: t.titleSmall),
-                      if (p['status'] == 'paid')
-                        const StatusBadge('paid')
-                      else if (ws.writeAllowed)
-                        GestureDetector(
-                          onTap: () async {
-                            final method = await showModalBottomSheet<String>(
-                              context: context,
-                              builder: (c) => SafeArea(
-                                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                                  for (final (v, l) in paymentMethods)
-                                    ListTile(title: Text('Paid by $l'), onTap: () => Navigator.pop(c, v)),
-                                ]),
-                              ),
-                            );
-                            if (method == null || !context.mounted) return;
-                            await runAction(context,
-                                () => ref.read(apiProvider).post<Json>('/staff/payroll/${p['id']}/pay', body: {'payment_method': method}),
-                                success: 'Marked as paid');
-                            ref.invalidate(payrollProvider(_key));
-                          },
-                          child: Text('Mark paid', style: t.bodySmall?.copyWith(fontWeight: FontWeight.w700, color: FnColors.ink)),
-                        ),
-                    ]),
+          builder: (list) => ListView(
+              padding: const EdgeInsets.fromLTRB(FnSpace.lg, 0, FnSpace.lg, 96),
+              children: [
+                if (ws.writeAllowed)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.playlist_add, size: 18),
+                    label: const Text('Prepare payroll for this month'),
+                    onPressed: () => _generate(staff, list),
                   ),
+                const SizedBox(height: FnSpace.md),
+                if (list.isEmpty)
+                  const EmptyState(
+                      icon: Icons.account_balance_outlined,
+                      title: 'No payroll for this month')
+                else
+                  ListCard(children: [
+                    for (final p in list)
+                      ListTile(
+                        title: Text('${names[p['staff_id']] ?? 'Staff'}'),
+                        subtitle: Text(
+                          'Base ${money(p['base_salary'], currency: ws.currency)} + ${money(p['incentives'], currency: ws.currency)}'
+                          ' − ${money(p['deductions'], currency: ws.currency)}',
+                          style: t.bodySmall,
+                        ),
+                        trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                  money(p['net_amount'], currency: ws.currency),
+                                  style: t.titleSmall),
+                              if (p['status'] == 'paid')
+                                const StatusBadge('paid')
+                              else if (ws.writeAllowed)
+                                GestureDetector(
+                                  onTap: () async {
+                                    final method =
+                                        await showModalBottomSheet<String>(
+                                      context: context,
+                                      builder: (c) => SafeArea(
+                                        child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              for (final (v, l)
+                                                  in paymentMethods)
+                                                ListTile(
+                                                    title: Text('Paid by $l'),
+                                                    onTap: () =>
+                                                        Navigator.pop(c, v)),
+                                            ]),
+                                      ),
+                                    );
+                                    if (method == null || !context.mounted)
+                                      return;
+                                    await runAction(
+                                        context,
+                                        () => ref.read(apiProvider).post<Json>(
+                                            '/staff/payroll/${p['id']}/pay',
+                                            body: {'payment_method': method}),
+                                        success: 'Marked as paid');
+                                    ref.invalidate(payrollProvider(_key));
+                                  },
+                                  child: Text('Mark paid',
+                                      style: t.bodySmall?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: FnColors.ink)),
+                                ),
+                            ]),
+                      ),
+                  ]),
               ]),
-          ]),
         ),
       ),
     ]);

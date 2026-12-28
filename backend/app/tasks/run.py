@@ -3,6 +3,9 @@
   python -m app.tasks.run daily                      # lifecycle + reminders
   python -m app.tasks.run seed                       # seed permission catalogue + default SaaS plans
   python -m app.tasks.run create-admin EMAIL NAME    # create a platform super-admin (prompts for password)
+  python -m app.tasks.run set-password PHONE_OR_EMAIL
+        # forgotten password recovery while SMS/email are not configured: prompts for a new password,
+        # unlocks the account and signs out every device. Run it with DATABASE_URL set to the live database.
   python -m app.tasks.run voice-samples [LANG] [SPEAKER ...]
         # needs SARVAM_API_KEY: writes one MP3 per voice to ./voice_samples so you can pick the most natural
         # voice, then set SARVAM_TTS_SPEAKER. LANG defaults to ta-IN; speakers default to all bulbul:v3 voices.
@@ -19,19 +22,38 @@ from app.permissions.catalog import PERMISSIONS
 from app.services.notification_service import run_daily_reminders
 from app.services.saas_service import run_lifecycle
 
-# Initial plans. Prices are placeholders for the platform team to edit in the super-admin UI —
-# they are stored in the database, never hard-coded in the apps.
+# Initial plans. Prices are stored in the database and editable in the super-admin UI.
+# Members and staff are unlimited on every plan; plans differ by features (feature_flags) and by the
+# monthly AI allowance (quotas). Keep in sync with alembic revision 0002, which applies the same values
+# to existing databases. Seeding only inserts missing plans, so super-admin edits are never overwritten.
 DEFAULT_PLANS = [
-    dict(code="basic", name="Basic", description="For single-location gyms getting started.",
-         price_monthly=999, price_annual=9990, trial_days=14, max_members=150, max_staff=3, sort_order=1,
-         features=["Member management", "Membership plans", "Attendance", "Payments & receipts", "Member app"]),
-    dict(code="standard", name="Standard", description="For growing gyms with a team.",
-         price_monthly=1999, price_annual=19990, trial_days=14, max_members=600, max_staff=10, sort_order=2,
-         features=["Everything in Basic", "Staff & permissions", "Enquiries & follow-ups", "Workout plans",
-                   "Reports & CSV export"]),
-    dict(code="premium", name="Premium", description="For high-volume gyms that need everything.",
-         price_monthly=3999, price_annual=39990, trial_days=14, max_members=None, max_staff=None, sort_order=3,
-         features=["Everything in Standard", "Payroll & expenses", "Priority support"]),
+    dict(code="basic", name="Basic", description="Everything a small gym needs to run day to day.",
+         price_monthly=599, price_annual=5999, trial_days=14, max_members=None, max_staff=None, sort_order=1,
+         features=["Unlimited members and staff", "Member app for your clients",
+                   "Memberships, manual payments & receipts", "Manual check-in & attendance tracking",
+                   "Enquiries and follow-ups", "Trainer assignment",
+                   "In-app announcements & push alerts", "Collection and attendance reports"],
+         feature_flags=[], quotas={"ai_questions": 0}),
+    dict(code="standard", name="Standard",
+         description="For growing gyms with trainers, QR check-in, WhatsApp reminders & AI.",
+         price_monthly=1299, price_annual=12999, trial_days=14, max_members=None, max_staff=None, sort_order=2,
+         features=["Everything in Basic", "QR code check-in (member card + scanner)",
+                   "Free tap-to-WhatsApp reminders & receipts", "Workout plans & personal training (PT)",
+                   "Expenses and profit overview", "Advanced reports and CSV export",
+                   "AI assistant (chat), 300 questions/month"],
+         feature_flags=["workouts", "expenses", "advanced_reports", "whatsapp_share", "qr_attendance",
+                        "ai_assistant"],
+         quotas={"ai_questions": 300}),
+    dict(code="premium", name="Premium",
+         description="For professional gyms with mobile face recognition kiosk, payroll & voice AI.",
+         price_monthly=2499, price_annual=24999, trial_days=14, max_members=None, max_staff=None, sort_order=3,
+         features=["Everything in Standard", "Face recognition attendance kiosk (mobile)",
+                   "Staff permissions for face enrollment & kiosk",
+                   "AI assistant with voice, 1,000 questions/month",
+                   "Staff payroll (salaries, incentives & deductions)", "Priority support"],
+         feature_flags=["workouts", "expenses", "advanced_reports", "whatsapp_share", "qr_attendance",
+                        "face_attendance", "payroll", "ai_assistant", "ai_voice"],
+         quotas={"ai_questions": 1000}),
 ]
 
 
@@ -87,6 +109,37 @@ def voice_samples(argv: list[str]) -> None:
     print("Listen, pick one, then set SARVAM_TTS_SPEAKER=<name> (or SARVAM_TTS_SPEAKERS per language).")
 
 
+def set_password(db, identifier: str) -> None:
+    from sqlalchemy import update
+
+    from app.core.security import utcnow
+    from app.models import UserSession
+    from app.schemas.common import _password_ok
+    from app.services.auth_service import find_user_by_identifier
+    from app.services.common import audit
+
+    user = find_user_by_identifier(db, identifier)
+    if not user:
+        sys.exit("No account with that phone number or email.")
+    print(f"Account: {user.full_name}")
+    pw = getpass.getpass("New password: ")
+    if pw != getpass.getpass("Type it again: "):
+        sys.exit("The two passwords don't match. Nothing was changed.")
+    try:
+        _password_ok(pw)
+    except ValueError as e:
+        sys.exit(f"{e}. Nothing was changed.")
+    user.password_hash = hash_password(pw)
+    user.must_change_password = False
+    user.failed_login_count = 0
+    user.locked_until = None
+    db.execute(update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+               .values(revoked_at=utcnow()))
+    audit(db, action="auth.password_set_by_operator", entity_type="user", entity_id=user.id, actor_user_id=user.id)
+    db.commit()
+    print("Password changed. Every device was signed out; sign in again with the new password.")
+
+
 def main(argv: list[str]) -> None:
     if len(argv) > 1 and argv[1] == "voice-samples":
         voice_samples(argv)
@@ -111,6 +164,8 @@ def main(argv: list[str]) -> None:
                 db.add(User(email=email, full_name=name, password_hash=hash_password(pw), is_platform_admin=True))
             db.commit()
             print("admin ready")
+        elif cmd == "set-password" and len(argv) >= 3:
+            set_password(db, argv[2])
         else:
             print(__doc__)
     finally:

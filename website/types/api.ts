@@ -15,6 +15,8 @@ export interface SaasPlan {
   max_members: number | null;
   max_staff: number | null;
   features: string[];
+  feature_flags?: string[];
+  quotas?: Record<string, number>;
 }
 
 export interface Workspace {

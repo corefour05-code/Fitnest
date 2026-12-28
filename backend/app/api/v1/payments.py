@@ -1,9 +1,10 @@
 import uuid
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from app.core.deps import TenantContext, require_perm
 from app.database.session import get_db
@@ -18,9 +19,10 @@ from app.services.report_service import outstanding_rows
 router = APIRouter(prefix="/payments", tags=["payments"])
 
 
-def payment_out(db: Session, p: Payment) -> dict:
+def payment_out(db: Session, p: Payment, refunds: dict | None = None) -> dict:
+    refunded = refunds.get(p.id, Decimal("0.00")) if refunds is not None else ps.refunded_amount(db, p.id)
     return {**PaymentOut.model_validate(p).model_dump(), "member_name": p.member.full_name,
-            "refunded_amount": ps.refunded_amount(db, p.id)}
+            "member_code": p.member.member_code, "member_phone": p.member.phone, "refunded_amount": refunded}
 
 
 @router.get("", response_model=Page[PaymentOut])
@@ -28,7 +30,9 @@ def list_payments(member_id: uuid.UUID | None = None, method: str | None = None,
                   start: date | None = None, end: date | None = None, q: str | None = Query(None, max_length=100),
                   page: int = 1, page_size: int = 25,
                   ctx: TenantContext = Depends(require_perm("payments.view")), db: Session = Depends(get_db)):
-    stmt = scoped(Payment, ctx.gym_id).join(GymMember, GymMember.id == Payment.member_id)
+    # contains_eager: the member comes from the same query instead of one extra query per row
+    stmt = (scoped(Payment, ctx.gym_id).join(GymMember, GymMember.id == Payment.member_id)
+            .options(contains_eager(Payment.member)))
     if member_id:
         stmt = stmt.where(Payment.member_id == member_id)
     if method:
@@ -41,10 +45,12 @@ def list_payments(member_id: uuid.UUID | None = None, method: str | None = None,
         stmt = stmt.where(Payment.paid_at < gym_day_bounds(ctx.gym, end)[1])
     if q:
         like = f"%{q.strip()}%"
-        stmt = stmt.where(GymMember.full_name.ilike(like) | Payment.receipt_no.ilike(like)
+        stmt = stmt.where(GymMember.full_name.ilike(like) | GymMember.phone.ilike(like)
+                          | GymMember.member_code.ilike(like) | Payment.receipt_no.ilike(like)
                           | Payment.reference.ilike(like))
     res = paginate(db, stmt.order_by(Payment.paid_at.desc()), page, page_size)
-    res["items"] = [payment_out(db, p) for p in res["items"]]
+    refunds = ps.refunded_amounts(db, [p.id for p in res["items"]])
+    res["items"] = [payment_out(db, p, refunds) for p in res["items"]]
     return res
 
 
@@ -55,8 +61,10 @@ def record(body: PaymentIn, ctx: TenantContext = Depends(require_perm("payments.
 
 
 @router.get("/outstanding", response_model=list[OutstandingOut])
-def outstanding(ctx: TenantContext = Depends(require_perm("payments.view")), db: Session = Depends(get_db)):
-    return outstanding_rows(db, ctx)
+def outstanding(q: str | None = Query(None, max_length=100),
+                ctx: TenantContext = Depends(require_perm("payments.view")), db: Session = Depends(get_db)):
+    """Search by member name, phone or member ID."""
+    return outstanding_rows(db, ctx, q)
 
 
 @router.get("/{payment_id}")

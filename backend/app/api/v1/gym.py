@@ -1,8 +1,9 @@
 """Gym profile, settings and onboarding (owner)."""
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.core.deps import TenantContext, get_tenant, require_owner
 from app.database.session import get_db
 from app.integrations.storage.storage import upload
@@ -43,7 +44,7 @@ def update_settings(body: GymSettingsUpdate, ctx: TenantContext = Depends(requir
 @router.post("/logo", response_model=GymOut)
 async def upload_logo(file: UploadFile = File(...), ctx: TenantContext = Depends(require_owner(write=True)),
                       db: Session = Depends(get_db)):
-    content = await file.read()
+    content = await file.read(get_settings().max_upload_bytes + 1)
     ctx.gym.logo_url = upload(content, prefix=f"gyms/{ctx.gym_id}/logo")
     db.commit()
     return ctx.gym
@@ -82,5 +83,5 @@ def team(ctx: TenantContext = Depends(get_tenant), db: Session = Depends(get_db)
         from app.core.errors import Forbidden
         raise Forbidden("Not available")
     rows = db.scalars(select(GymUser).where(GymUser.gym_id == ctx.gym_id, GymUser.role.in_(("owner", "staff")),
-                                            GymUser.status == "active"))
+                                            GymUser.status == "active").options(joinedload(GymUser.user)))
     return [{"gym_user_id": gu.id, "name": gu.user.full_name, "role": gu.role} for gu in rows]

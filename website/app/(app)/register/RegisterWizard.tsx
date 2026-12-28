@@ -182,8 +182,8 @@ export function RegisterWizard() {
         <div className="space-y-5">
           <dl className="divide-y divide-line rounded-md border border-line text-sm">
             {[["Owner", `${form.owner_name} · ${form.owner_email}`], ["Gym", `${form.gym_name}, ${form.city}`],
-              ["Plan", plan ? `${plan.name} · ${formatMoney(form.billing_cycle === "annual" ? plan.price_annual : plan.price_monthly, plan.currency)} / ${form.billing_cycle === "annual" ? "year" : "month"}` : "—"],
-              ["Today", plan && plan.trial_days > 0 ? `${plan.trial_days}-day free trial — no payment now` : "Payment required to activate"]].map(([k, v]) => (
+              ["Plan", plan ? `${plan.name} · ${formatMoney(form.billing_cycle === "annual" ? plan.price_annual : plan.price_monthly, plan.currency)} / ${form.billing_cycle === "annual" ? "year" : "month"} (+ 18% GST)` : "—"],
+              ["Today", plan && plan.trial_days > 0 ? `${plan.trial_days}-day free trial — no payment now (demo checkout on dashboard)` : "Simulated checkout available on dashboard"]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4 px-4 py-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium">{v}</dd></div>
             ))}
           </dl>

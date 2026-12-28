@@ -44,6 +44,11 @@ class ActiveWorkspaceOut(WorkspaceOut):
     onboarding_completed: bool
     currency: str
     member_id: uuid.UUID | None = None
+    # Fitnest plan: which features this gym's plan unlocks (the API enforces the same rules)
+    plan_code: str | None = None
+    plan_name: str | None = None
+    features: list[str] = []
+    is_trainer: bool = False  # staff/owner with at least one assigned client
 
 
 class UserOut(ORM):

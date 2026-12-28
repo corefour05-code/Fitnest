@@ -239,8 +239,10 @@ def add_subscription(db: Session, ctx: TenantContext, member_id: uuid.UUID, data
     if member.is_archived:
         raise AppError("Restore the member before adding a membership", code="member_archived")
     sub = _create_subscription(db, ctx, member, data.plan_id, data.start_date, data.discount, kind="new")
+    pay = _collect_with(db, ctx, member, sub, data, "Payment with renewal")
     refresh_member_status(db, member, gym_today(ctx.gym))
     db.commit()
+    _notify_paid(db, ctx, member, pay)
     if member.gym_user_id:
         from app.services.notification_service import notify_gym_user
         notify_gym_user(db, ctx.gym_id, member.gym_user_id, "membership",
@@ -249,6 +251,71 @@ def add_subscription(db: Session, ctx: TenantContext, member_id: uuid.UUID, data
                         dedupe_key=f"sub:{sub.id}")
         db.commit()
     return sub
+
+
+def _collect_with(db: Session, ctx: TenantContext, member: GymMember, sub: MemberSubscription, data, note: str):
+    """Records the optional payment sent together with a renewal or plan change (same transaction)."""
+    amount = getattr(data, "payment_amount", None)
+    if not amount or amount <= 0:
+        return None
+    if not ctx.has("payments.record"):
+        raise Forbidden("You do not have permission to record payments")
+    from app.services.payment_service import record_payment_core
+    return record_payment_core(db, ctx, member=member, sub=sub, amount=amount, method=data.payment_method,
+                               reference=data.payment_reference, paid_at=None, notes=note)
+
+
+def _notify_paid(db: Session, ctx: TenantContext, member: GymMember, pay) -> None:
+    if pay is not None:
+        from app.services.payment_service import _notify_payment
+        _notify_payment(db, ctx.gym_id, member, pay)
+
+
+def unused_credit(db: Session, sub: MemberSubscription, today: date) -> Decimal:
+    """Fair credit for the unused days of a membership being replaced: the money actually paid for the
+    days not yet used (never more than what was paid). Whole rupees, rounded down."""
+    if sub.status == "cancelled":
+        return Decimal("0")
+    paid = financials(db, [sub.id])[sub.id][0]
+    total_days = max((sub.end_date - sub.start_date).days + 1, 1)
+    remaining = total_days if today < sub.start_date else max((sub.end_date - today).days + 1, 0)
+    value = money(sub.price - sub.discount) * remaining / total_days
+    return Decimal(int(min(paid, value)))
+
+
+def preview_membership(db: Session, ctx: TenantContext, member_id: uuid.UUID, plan_id: uuid.UUID,
+                       change_from: uuid.UUID | None = None) -> dict:
+    """What a renewal (default) or an immediate plan change would do, before saving anything."""
+    member = get_scoped(db, GymMember, member_id, ctx.gym_id, label="Member")
+    plan = get_scoped(db, MembershipPlan, plan_id, ctx.gym_id, label="Plan")
+    today = gym_today(ctx.gym)
+    out = {"plan_name": plan.name, "price": plan.price, "duration_days": plan.duration_days,
+           "is_personal_training": plan.is_personal_training, "mode": "change" if change_from else "renew",
+           "blocked_reason": None}
+    if change_from:
+        old = get_scoped(db, MemberSubscription, change_from, ctx.gym_id, label="Membership")
+        if old.member_id != member.id:
+            raise AppError("Membership does not belong to this member", code="mismatch")
+        paid = financials(db, [old.id])[old.id][0]
+        start = today
+        out.update(current_plan=old.plan_name, current_end_date=old.end_date,
+                   suggested_credit=min(unused_credit(db, old, today), plan.price),
+                   unpaid_on_current=balance_due(old, paid))
+        other = db.scalar(select(MemberSubscription).where(
+            MemberSubscription.member_id == member.id, MemberSubscription.gym_id == ctx.gym_id,
+            MemberSubscription.status.in_(LIVE), MemberSubscription.end_date >= today,
+            MemberSubscription.id != old.id).limit(1))
+        if other:
+            out["blocked_reason"] = (f"This member also has another membership ({other.plan_name}, "
+                                     f"{other.start_date:%d %b} to {other.end_date:%d %b}). Cancel it first.")
+    else:
+        latest_end = db.scalar(select(func.max(MemberSubscription.end_date)).where(
+            MemberSubscription.member_id == member.id, MemberSubscription.gym_id == ctx.gym_id,
+            MemberSubscription.status.in_(LIVE), MemberSubscription.end_date >= today))
+        start = latest_end + timedelta(days=1) if latest_end else today
+        out["current_end_date"] = latest_end
+    out.update(start_date=start, end_date=start + timedelta(days=plan.duration_days - 1))
+    return out
 
 
 def _get_sub(db, ctx, sub_id) -> tuple[MemberSubscription, GymMember]:
@@ -329,13 +396,22 @@ def cancel(db: Session, ctx: TenantContext, sub_id: uuid.UUID, reason: str, *, c
 
 def change_plan(db: Session, ctx: TenantContext, sub_id: uuid.UUID, data) -> MemberSubscription:
     """Ends the current membership and starts a new one today. Payments stay on the original record;
-    any credit is applied by the operator through the discount field (no automatic proration)."""
+    credit for unused days (suggested by preview_membership) is applied via the discount field."""
     old = cancel(db, ctx, sub_id, data.reason, commit=False)
+    db.flush()  # the session does not autoflush: write the cancellation before the overlap check sees it
     member = db.get(GymMember, old.member_id)
     new = _create_subscription(db, ctx, member, data.plan_id, data.start_date or gym_today(ctx.gym),
                                data.discount, kind="change", previous_id=old.id)
+    pay = _collect_with(db, ctx, member, new, data, "Payment with plan change")
     refresh_member_status(db, member, gym_today(ctx.gym))
     db.commit()
+    _notify_paid(db, ctx, member, pay)
+    if member.gym_user_id:
+        from app.services.notification_service import notify_gym_user
+        notify_gym_user(db, ctx.gym_id, member.gym_user_id, "membership", "Plan changed",
+                        f"{new.plan_name}: {new.start_date:%d %b %Y} to {new.end_date:%d %b %Y}.",
+                        dedupe_key=f"sub:{new.id}")
+        db.commit()
     return new
 
 

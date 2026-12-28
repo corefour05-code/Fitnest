@@ -18,6 +18,30 @@ class FnColors {
   static const success = Color(0xFF2F8A57);
   static const warning = Color(0xFFB7791F);
   static const danger = Color(0xFFC2413A);
+
+  // Accents for module icons and charts
+  static const blue = Color(0xFF3B6FF5);
+  static const violet = Color(0xFF7C5CF0);
+  static const orange = Color(0xFFF07B2E);
+  static const teal = Color(0xFF14A38B);
+  static const pink = Color(0xFFE0457B);
+  static const cardLine = Color(0xFFECEEE9);
+
+  /// Hero gradient used on dashboards and the member card.
+  static const heroGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF1B2124), Color(0xFF0E1112)],
+  );
+}
+
+/// Soft elevation used for floating surfaces.
+class FnShadow {
+  const FnShadow._();
+
+  static const soft = [
+    BoxShadow(color: Color(0x0F101315), blurRadius: 18, offset: Offset(0, 6))
+  ];
 }
 
 class FnSpace {
@@ -34,8 +58,8 @@ class FnSpace {
 class FnRadius {
   const FnRadius._();
 
-  static const double sm = 6;
-  static const double md = 8;
-  static const double lg = 12;
+  static const double sm = 10;
+  static const double md = 16;
+  static const double lg = 22;
   static final BorderRadius card = BorderRadius.circular(md);
 }

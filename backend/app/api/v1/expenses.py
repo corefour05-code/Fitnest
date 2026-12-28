@@ -4,6 +4,8 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.core.entitlements import require_feature
 from app.core.deps import TenantContext, require_perm
 from app.database.session import get_db
 from app.integrations.storage.storage import upload
@@ -13,7 +15,7 @@ from app.schemas.common import Page
 from app.schemas.gym import ExpenseIn, ExpenseOut, ReasonIn
 from app.services.common import audit
 
-router = APIRouter(prefix="/expenses", tags=["expenses"])
+router = APIRouter(prefix="/expenses", tags=["expenses"], dependencies=[Depends(require_feature("expenses"))])
 
 
 @router.get("", response_model=Page[ExpenseOut])
@@ -60,6 +62,7 @@ async def attach(expense_id: uuid.UUID, file: UploadFile = File(...),
                  ctx: TenantContext = Depends(require_perm("expenses.manage", write=True)),
                  db: Session = Depends(get_db)):
     e = get_scoped(db, Expense, expense_id, ctx.gym_id, label="Expense")
-    e.attachment_url = upload(await file.read(), prefix=f"gyms/{ctx.gym_id}/expenses")
+    data = await file.read(get_settings().max_upload_bytes + 1)
+    e.attachment_url = upload(data, prefix=f"gyms/{ctx.gym_id}/expenses")
     db.commit()
     return e

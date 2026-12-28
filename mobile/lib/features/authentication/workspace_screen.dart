@@ -20,7 +20,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
   Future<void> _pick(String id) async {
     setState(() => _busyId = id);
-    await runAction(context, () => ref.read(sessionProvider.notifier).selectWorkspace(id));
+    await runAction(
+        context, () => ref.read(sessionProvider.notifier).selectWorkspace(id));
     if (mounted) setState(() => _busyId = null);
   }
 
@@ -34,7 +35,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         title: const Text('Workspaces'),
         automaticallyImplyLeading: me.active != null,
         actions: [
-          TextButton(onPressed: () => ref.read(sessionProvider.notifier).logout(), child: const Text('Sign out')),
+          TextButton(
+              onPressed: () => ref.read(sessionProvider.notifier).logout(),
+              child: const Text('Sign out')),
         ],
       ),
       body: ListView(padding: const EdgeInsets.all(FnSpace.lg), children: [
@@ -46,20 +49,26 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           const EmptyState(
             icon: Icons.lock_outline,
             title: 'No active gym',
-            body: 'Your account is not linked to an active gym. Contact your gym if this is unexpected.',
+            body:
+                'Your account is not linked to an active gym. Contact your gym if this is unexpected.',
           )
         else
           ListCard(children: [
             for (final w in me.workspaces)
               ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: FnSpace.lg, vertical: FnSpace.xs),
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: FnSpace.lg, vertical: FnSpace.xs),
                 leading: Avatar(w.gymName),
                 title: Text(w.gymName),
                 subtitle: Text(titleCase(w.role), style: t.bodySmall),
                 trailing: _busyId == w.id
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
                     : me.active?.id == w.id
-                        ? const Icon(Icons.check_circle, color: FnColors.success, size: 20)
+                        ? const Icon(Icons.check_circle,
+                            color: FnColors.success, size: 20)
                         : const Icon(Icons.chevron_right),
                 onTap: _busyId == null ? () => _pick(w.id) : null,
               ),

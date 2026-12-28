@@ -39,3 +39,8 @@ Thumbs.db
 .vscode/
 backend/voice_samples/
 mobile/android/.kotlin/
+
+# Firebase project files (keep out of the public repo)
+mobile/android/app/google-services.json
+mobile/ios/Runner/GoogleService-Info.plist
+*firebase-adminsdk*.json

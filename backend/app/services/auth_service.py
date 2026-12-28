@@ -11,7 +11,8 @@ from app.core.errors import AppError, Forbidden, Unauthorized
 from app.core.rate_limit import limiter
 from app.core.security import (create_access_token, hash_password, hash_token, new_numeric_code,
                                new_opaque_token, utcnow, verify_password)
-from app.models import Gym, GymMember, GymUser, PasswordResetCode, RefreshToken, StaffPermission, User, UserSession
+from app.models import (Gym, GymMember, GymSubscription, GymUser, PasswordResetCode, RefreshToken, SaasPlan,
+                        StaffPermission, User, UserSession)
 from app.permissions.catalog import all_permission_codes
 from app.schemas.auth import ActiveWorkspaceOut, MeOut, TokenOut, UserOut, WorkspaceOut
 from app.schemas.common import normalize_phone
@@ -29,7 +30,17 @@ def find_user_by_identifier(db: Session, identifier: str) -> User | None:
         phone = normalize_phone(identifier)
     except ValueError:
         return None
-    return db.scalar(select(User).where(User.phone == phone))
+    user = db.scalar(select(User).where(User.phone == phone))
+    if user:
+        return user
+    # Indian numbers are saved either as "98450 12345" or "+91 98450 12345"; accept either way of typing it.
+    digits = phone.lstrip("+")
+    alt = None
+    if len(digits) == 10 and not phone.startswith("+"):
+        alt = "+91" + digits
+    elif phone.startswith("+91") and len(digits) == 12:
+        alt = digits[2:]
+    return db.scalar(select(User).where(User.phone == alt)) if alt else None
 
 
 def active_workspaces(db: Session, user: User) -> list[GymUser]:
@@ -60,15 +71,25 @@ def build_me(db: Session, user: User, session: UserSession) -> MeOut:
                                       .where(StaffPermission.gym_user_id == current.id)))
         else:
             perms = []
-        sub_status, write_allowed = resolve_write_policy(db, current.gym)
+        sub = db.scalar(select(GymSubscription).where(GymSubscription.gym_id == current.gym_id))
+        plan = db.get(SaasPlan, sub.plan_id) if sub else None
+        sub_status, write_allowed = resolve_write_policy(db, current.gym, sub)
         member_id = None
+        is_trainer = False
         if current.role == "member":
             member_id = db.scalar(select(GymMember.id).where(GymMember.gym_user_id == current.id))
+        else:
+            is_trainer = db.scalar(select(GymMember.id).where(
+                GymMember.gym_id == current.gym_id, GymMember.trainer_id == current.id,
+                GymMember.is_archived.is_(False)).limit(1)) is not None
         active = ActiveWorkspaceOut(id=current.id, gym_id=current.gym_id, gym_name=current.gym.name,
                                     gym_logo_url=current.gym.logo_url, role=current.role, permissions=perms,
                                     subscription_status=sub_status, write_allowed=write_allowed,
                                     onboarding_completed=current.gym.onboarding_completed,
-                                    currency=current.gym.currency, member_id=member_id)
+                                    currency=current.gym.currency, member_id=member_id,
+                                    plan_code=plan.code if plan else None, plan_name=plan.name if plan else None,
+                                    features=sorted(plan.feature_flags or []) if plan else [],
+                                    is_trainer=is_trainer)
         home = current.role
     elif user.is_platform_admin and not wss:
         home = "admin"
@@ -176,7 +197,7 @@ def logout(db: Session, auth: AuthContext, *, all_sessions: bool = False) -> Non
     db.commit()
 
 
-def request_password_reset(db: Session, identifier: str, *, ip: str) -> None:
+def request_password_reset(db: Session, identifier: str, *, ip: str, background=None) -> None:
     """Always succeeds from the caller's perspective so account existence is not revealed."""
     s = get_settings()
     limiter.hit(f"otp:ip:{ip}", s.otp_rate_limit_per_hour * 3, 3600)
@@ -191,7 +212,10 @@ def request_password_reset(db: Session, identifier: str, *, ip: str) -> None:
                              expires_at=utcnow() + timedelta(minutes=s.password_reset_code_ttl_minutes)))
     db.commit()
     from app.integrations.notifications.messaging import deliver_password_reset_code
-    deliver_password_reset_code(user, code)
+    if background is not None:
+        background.add_task(deliver_password_reset_code, user, code)
+    else:
+        deliver_password_reset_code(user, code)
 
 
 def reset_password(db: Session, identifier: str, code: str, new_password: str, *, ip: str) -> None:

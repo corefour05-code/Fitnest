@@ -36,12 +36,17 @@ class WorkspaceAppBar extends ConsumerWidget implements PreferredSizeWidget {
             Avatar(ws?.gymName ?? '?', size: 34),
             const SizedBox(width: FnSpace.md),
             Flexible(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title ?? ws?.gymName ?? '', style: t.titleMedium, overflow: TextOverflow.ellipsis),
-                Text(titleCase(ws?.role ?? ''), style: t.bodySmall),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(title ?? ws?.gymName ?? '',
+                        style: t.titleMedium, overflow: TextOverflow.ellipsis),
+                    Text(titleCase(ws?.role ?? ''), style: t.bodySmall),
+                  ]),
             ),
-            if (canSwitch) const Icon(Icons.unfold_more, size: 18, color: FnColors.muted),
+            if (canSwitch)
+              const Icon(Icons.unfold_more, size: 18, color: FnColors.muted),
           ]),
         ),
       ),
@@ -65,7 +70,10 @@ class WorkspaceAppBar extends ConsumerWidget implements PreferredSizeWidget {
               radius: 15,
               backgroundColor: FnColors.paper,
               child: Text(initials(me?.fullName ?? ''),
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: FnColors.ink)),
+                  style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: FnColors.ink)),
             ),
           ),
         ),
@@ -84,7 +92,8 @@ class WorkspaceBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ws = ref.watch(workspaceProvider);
     return Column(children: [
-      if (ws != null && !ws.writeAllowed && ws.role != 'member') ReadOnlyBanner(status: ws.subscriptionStatus),
+      if (ws != null && !ws.writeAllowed && ws.role != 'member')
+        ReadOnlyBanner(status: ws.subscriptionStatus),
       Expanded(child: child),
     ]);
   }

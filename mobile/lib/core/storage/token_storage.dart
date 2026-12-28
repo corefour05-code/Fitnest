@@ -6,7 +6,9 @@ class TokenStorage {
       : _s = storage ??
             const FlutterSecureStorage(
               aOptions: AndroidOptions(encryptedSharedPreferences: true),
-              iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+              iOptions: IOSOptions(
+                  accessibility:
+                      KeychainAccessibility.first_unlock_this_device),
             );
 
   final FlutterSecureStorage _s;
@@ -15,7 +17,8 @@ class TokenStorage {
 
   String? _cachedAccess;
 
-  Future<String?> get accessToken async => _cachedAccess ??= await _s.read(key: _access);
+  Future<String?> get accessToken async =>
+      _cachedAccess ??= await _s.read(key: _access);
   Future<String?> get refreshToken => _s.read(key: _refresh);
 
   Future<void> save({required String access, required String refresh}) async {

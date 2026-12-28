@@ -208,7 +208,23 @@ function GymManager({ gym, onClose }: { gym: GymRow; onClose: () => void }) {
 }
 
 // ---------------------------------------------------------------- plans
-interface PlanRow { id: string; code: string; name: string; description: string | null; price_monthly: string; price_annual: string; currency: string; trial_days: number; max_members: number | null; max_staff: number | null; features: string[]; is_active: boolean; is_public: boolean; sort_order: number }
+const FEATURE_OPTIONS: { code: string; label: string }[] = [
+  { code: "workouts", label: "Workouts & PT" },
+  { code: "expenses", label: "Expenses & profit" },
+  { code: "advanced_reports", label: "Advanced reports & CSV" },
+  { code: "whatsapp_share", label: "Tap-to-WhatsApp share" },
+  { code: "qr_attendance", label: "QR code check-in" },
+  { code: "face_attendance", label: "Face recognition kiosk" },
+  { code: "payroll", label: "Payroll" },
+  { code: "ai_assistant", label: "AI assistant (chat)" },
+  { code: "ai_voice", label: "AI assistant (voice)" },
+];
+
+interface PlanRow {
+  id: string; code: string; name: string; description: string | null; price_monthly: string; price_annual: string;
+  currency: string; trial_days: number; max_members: number | null; max_staff: number | null; features: string[];
+  feature_flags?: string[]; quotas?: Record<string, number>; is_active: boolean; is_public: boolean; sort_order: number;
+}
 
 function Plans() {
   const state = useLoad<PlanRow[]>("/admin/plans");
@@ -216,20 +232,20 @@ function Plans() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-muted">Prices and limits shown on the website and enforced in gyms come from here.</p>
+        <p className="text-sm text-muted">Prices, feature flags and AI quotas enforced in gyms and shown on the website come from here.</p>
         <Button variant="dark" onClick={() => setEditing("new")}>New plan</Button>
       </div>
       <Loadable state={state}>
         {(plans) => (
-          <Table head={["Plan", "Monthly", "Annual", "Trial", "Members", "Staff", "Visibility", ""]}>
+          <Table head={["Plan", "Monthly", "Annual", "Trial", "Features", "AI / mo", "Visibility", ""]}>
             {plans.map((p) => (
               <tr key={p.id}>
                 <td className="px-4 py-3"><div className="font-medium">{p.name}</div><div className="text-xs text-muted">{p.code}</div></td>
                 <td className="tabular px-4 py-3">{formatMoney(p.price_monthly, p.currency)}</td>
                 <td className="tabular px-4 py-3">{formatMoney(p.price_annual, p.currency)}</td>
                 <td className="px-4 py-3">{p.trial_days ? `${p.trial_days} days` : "None"}</td>
-                <td className="tabular px-4 py-3">{p.max_members ?? "Unlimited"}</td>
-                <td className="tabular px-4 py-3">{p.max_staff ?? "Unlimited"}</td>
+                <td className="px-4 py-3 text-xs text-muted">{(p.feature_flags ?? []).length || "Core only"}</td>
+                <td className="tabular px-4 py-3 text-xs">{p.quotas?.ai_questions ?? 0}</td>
                 <td className="px-4 py-3">{!p.is_active ? <Badge status="cancelled" label="Inactive" /> : p.is_public ? <Badge status="active" label="Public" /> : <Badge status="open" label="Hidden" />}</td>
                 <td className="px-4 py-3 text-right"><Button size="sm" variant="outline" onClick={() => setEditing(p)}>Edit</Button></td>
               </tr>
@@ -247,19 +263,26 @@ function PlanEditor({ plan, onClose }: { plan: PlanRow | null; onClose: () => vo
     code: plan?.code ?? "", name: plan?.name ?? "", description: plan?.description ?? "",
     price_monthly: plan?.price_monthly ?? "", price_annual: plan?.price_annual ?? "", trial_days: String(plan?.trial_days ?? 14),
     max_members: plan?.max_members?.toString() ?? "", max_staff: plan?.max_staff?.toString() ?? "",
-    features: (plan?.features ?? []).join("\n"), is_active: plan?.is_active ?? true, is_public: plan?.is_public ?? true, sort_order: String(plan?.sort_order ?? 0),
+    features: (plan?.features ?? []).join("\n"), ai_questions: String(plan?.quotas?.ai_questions ?? 0),
+    is_active: plan?.is_active ?? true, is_public: plan?.is_public ?? true, sort_order: String(plan?.sort_order ?? 0),
   });
+  const [flags, setFlags] = useState<string[]>(plan?.feature_flags ?? []);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value });
+  const toggleFlag = (code: string) =>
+    setFlags((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
 
   async function save() {
     setBusy(true); setErr("");
     const body = {
       name: f.name, description: f.description || null, price_monthly: f.price_monthly, price_annual: f.price_annual,
       trial_days: Number(f.trial_days || 0), max_members: f.max_members ? Number(f.max_members) : null, max_staff: f.max_staff ? Number(f.max_staff) : null,
-      features: f.features.split("\n").map((s) => s.trim()).filter(Boolean), is_active: f.is_active, is_public: f.is_public, sort_order: Number(f.sort_order || 0),
+      features: f.features.split("\n").map((s) => s.trim()).filter(Boolean),
+      feature_flags: flags,
+      quotas: { ai_questions: Math.max(0, Number(f.ai_questions || 0)) },
+      is_active: f.is_active, is_public: f.is_public, sort_order: Number(f.sort_order || 0),
     };
     try {
       if (plan) await api(`/admin/plans/${plan.id}`, { method: "PATCH", json: body });
@@ -273,9 +296,9 @@ function PlanEditor({ plan, onClose }: { plan: PlanRow | null; onClose: () => vo
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-ink/40 p-4" role="dialog" aria-modal aria-labelledby="pe-title">
-      <div className="w-full max-w-2xl rounded-md bg-white p-6 shadow-xl">
+      <div className="my-8 w-full max-w-2xl rounded-md bg-white p-6 shadow-xl">
         <h2 id="pe-title" className="h-display text-lg">{plan ? `Edit ${plan.name}` : "New plan"}</h2>
-        <p className="mt-1 text-sm text-muted">Price changes apply to future invoices only.</p>
+        <p className="mt-1 text-sm text-muted">Price changes apply to future invoices only. Feature flags apply immediately.</p>
         {err && <div className="mt-4"><Alert tone="error">{err}</Alert></div>}
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
           {!plan && <Field label="Code" htmlFor="pe-code" hint="Lowercase, e.g. standard"><Input id="pe-code" value={f.code} onChange={set("code")} /></Field>}
@@ -283,13 +306,25 @@ function PlanEditor({ plan, onClose }: { plan: PlanRow | null; onClose: () => vo
           <Field label="Monthly price" htmlFor="pe-pm"><Input id="pe-pm" inputMode="decimal" value={f.price_monthly} onChange={set("price_monthly")} /></Field>
           <Field label="Annual price" htmlFor="pe-pa"><Input id="pe-pa" inputMode="decimal" value={f.price_annual} onChange={set("price_annual")} /></Field>
           <Field label="Trial days" htmlFor="pe-td"><Input id="pe-td" type="number" min={0} value={f.trial_days} onChange={set("trial_days")} /></Field>
-          <Field label="Sort order" htmlFor="pe-so"><Input id="pe-so" type="number" value={f.sort_order} onChange={set("sort_order")} /></Field>
+          <Field label="AI questions / month" htmlFor="pe-ai"><Input id="pe-ai" type="number" min={0} value={f.ai_questions} onChange={set("ai_questions")} /></Field>
           <Field label="Max members" htmlFor="pe-mm" hint="Empty = unlimited"><Input id="pe-mm" type="number" min={1} value={f.max_members} onChange={set("max_members")} /></Field>
           <Field label="Max staff" htmlFor="pe-ms" hint="Empty = unlimited"><Input id="pe-ms" type="number" min={0} value={f.max_staff} onChange={set("max_staff")} /></Field>
+          <Field label="Sort order" htmlFor="pe-so"><Input id="pe-so" type="number" value={f.sort_order} onChange={set("sort_order")} /></Field>
         </div>
         <div className="mt-4 space-y-4">
+          <div className="rounded border border-line bg-paper/50 p-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Unlocked features</p>
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+              {FEATURE_OPTIONS.map((opt) => (
+                <label key={opt.code} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={flags.includes(opt.code)} onChange={() => toggleFlag(opt.code)} className="accent-ink" />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
           <Field label="Description" htmlFor="pe-desc"><Input id="pe-desc" value={f.description} onChange={set("description")} /></Field>
-          <Field label="Features (one per line)" htmlFor="pe-feat"><Textarea id="pe-feat" rows={5} value={f.features} onChange={set("features")} /></Field>
+          <Field label="Marketing bullets (one per line)" htmlFor="pe-feat"><Textarea id="pe-feat" rows={5} value={f.features} onChange={set("features")} /></Field>
           <div className="flex gap-6 text-sm">
             <label className="flex items-center gap-2"><input type="checkbox" checked={f.is_active} onChange={set("is_active")} className="accent-ink" /> Active</label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={f.is_public} onChange={set("is_public")} className="accent-ink" /> Shown on website</label>

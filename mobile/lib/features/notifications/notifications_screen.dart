@@ -9,8 +9,9 @@ import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
 import '../common/gym_providers.dart';
 
-final inboxProvider = FutureProvider.autoDispose<Json>(
-    (ref) => ref.watch(apiProvider).get<Json>('/notifications', query: {'page_size': 50}));
+final inboxProvider = FutureProvider.autoDispose<Json>((ref) => ref
+    .watch(apiProvider)
+    .get<Json>('/notifications', query: {'page_size': 50}));
 
 const _icons = <String, IconData>{
   'membership': Icons.card_membership,
@@ -39,28 +40,31 @@ class NotificationsScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Notifications'), actions: [
         TextButton(
           onPressed: () async {
-            await runAction(context, () => api.post<Json>('/notifications/read-all'));
+            await runAction(
+                context, () => api.post<Json>('/notifications/read-all'));
             reload();
           },
           child: const Text('Mark all read'),
         ),
       ]),
-      floatingActionButton: ws != null && ws.can('notifications.send') && ws.writeAllowed
-          ? FloatingActionButton.extended(
-              backgroundColor: FnColors.lime,
-              foregroundColor: FnColors.ink,
-              icon: const Icon(Icons.campaign_outlined),
-              label: const Text('Announce'),
-              onPressed: () => _announce(context, ref),
-            )
-          : null,
+      floatingActionButton:
+          ws != null && ws.can('notifications.send') && ws.writeAllowed
+              ? FloatingActionButton.extended(
+                  backgroundColor: FnColors.lime,
+                  foregroundColor: FnColors.ink,
+                  icon: const Icon(Icons.campaign_outlined),
+                  label: const Text('Announce'),
+                  onPressed: () => _announce(context, ref),
+                )
+              : null,
       body: RefreshIndicator(
         onRefresh: () => ref.refresh(inboxProvider.future),
         child: AsyncView<Json>(
           value: inbox,
           onRetry: reload,
           isEmpty: (d) => (d['items'] as List).isEmpty,
-          empty: const EmptyState(icon: Icons.notifications_none, title: 'You are all caught up'),
+          empty: const EmptyState(
+              icon: Icons.notifications_none, title: 'You are all caught up'),
           builder: (d) {
             final items = (d['items'] as List).cast<Json>();
             return ListView.separated(
@@ -70,14 +74,25 @@ class NotificationsScreen extends ConsumerWidget {
                 final n = items[i];
                 final unread = n['read_at'] == null;
                 return ListTile(
-                  tileColor: unread ? FnColors.lime50.withValues(alpha: 0.5) : null,
-                  leading: Icon(_icons[n['category']] ?? Icons.notifications_none, color: unread ? FnColors.ink : FnColors.muted),
-                  title: Text(n['title'] as String, style: TextStyle(fontWeight: unread ? FontWeight.w600 : FontWeight.w400)),
-                  subtitle: Text('${n['body']}\n${dateTimeLabel(n['created_at'])}', style: t.bodySmall),
+                  tileColor:
+                      unread ? FnColors.lime50.withValues(alpha: 0.5) : null,
+                  leading: Icon(
+                      _icons[n['category']] ?? Icons.notifications_none,
+                      color: unread ? FnColors.ink : FnColors.muted),
+                  title: Text(n['title'] as String,
+                      style: TextStyle(
+                          fontWeight:
+                              unread ? FontWeight.w600 : FontWeight.w400)),
+                  subtitle: Text(
+                      '${n['body']}\n${dateTimeLabel(n['created_at'])}',
+                      style: t.bodySmall),
                   isThreeLine: true,
                   onTap: unread
                       ? () async {
-                          await runAction(context, () => api.post<Json>('/notifications/${n['id']}/read'));
+                          await runAction(
+                              context,
+                              () => api.post<Json>(
+                                  '/notifications/${n['id']}/read'));
                           reload();
                         }
                       : null,
@@ -93,7 +108,7 @@ class NotificationsScreen extends ConsumerWidget {
   Future<void> _announce(BuildContext context, WidgetRef ref) async {
     final title = TextEditingController();
     final body = TextEditingController();
-    String audience = 'members';
+    String audience = 'all';
     final key = GlobalKey<FormState>();
     final ok = await showDialog<bool>(
       context: context,
@@ -104,19 +119,29 @@ class NotificationsScreen extends ConsumerWidget {
             key: key,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Title'),
-                    validator: (v) => (v ?? '').trim().length < 2 ? 'Required' : null),
+                TextFormField(
+                    controller: title,
+                    decoration: const InputDecoration(labelText: 'Title'),
+                    validator: (v) =>
+                        (v ?? '').trim().length < 2 ? 'Required' : null),
                 const SizedBox(height: FnSpace.md),
-                TextFormField(controller: body, maxLines: 4, decoration: const InputDecoration(labelText: 'Message'),
-                    validator: (v) => (v ?? '').trim().length < 2 ? 'Required' : null),
+                TextFormField(
+                    controller: body,
+                    maxLines: 4,
+                    decoration: const InputDecoration(labelText: 'Message'),
+                    validator: (v) =>
+                        (v ?? '').trim().length < 2 ? 'Required' : null),
                 const SizedBox(height: FnSpace.md),
                 DropdownButtonFormField<String>(
                   value: audience,
                   decoration: const InputDecoration(labelText: 'Send to'),
                   items: const [
-                    DropdownMenuItem(value: 'members', child: Text('All members')),
-                    DropdownMenuItem(value: 'staff', child: Text('All staff')),
-                    DropdownMenuItem(value: 'all', child: Text('Everyone')),
+                    DropdownMenuItem(
+                        value: 'all',
+                        child: Text('Everyone (members and staff)')),
+                    DropdownMenuItem(
+                        value: 'members', child: Text('Members only')),
+                    DropdownMenuItem(value: 'staff', child: Text('Staff only')),
                   ],
                   onChanged: (v) => set(() => audience = v!),
                 ),
@@ -124,7 +149,9 @@ class NotificationsScreen extends ConsumerWidget {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(d, false),
+                child: const Text('Cancel')),
             FilledButton(
               onPressed: () {
                 if (key.currentState!.validate()) Navigator.pop(d, true);
@@ -138,10 +165,16 @@ class NotificationsScreen extends ConsumerWidget {
     if (ok == true && context.mounted) {
       await runAction(
         context,
-        () => ref.read(apiProvider).post<Json>('/announcements',
-            body: {'title': title.text.trim(), 'body': body.text.trim(), 'audience': audience}),
-        success: 'Announcement sent',
+        () => ref.read(apiProvider).post<Json>('/announcements', body: {
+          'title': title.text.trim(),
+          'body': body.text.trim(),
+          'audience': audience
+        }),
+        success: audience == 'all'
+            ? 'Sent to everyone. They will see it under the bell icon.'
+            : 'Sent. Recipients will see it under the bell icon.',
       );
+      ref.invalidate(unreadCountProvider);
     }
     title.dispose();
     body.dispose();

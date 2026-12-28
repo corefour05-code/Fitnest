@@ -18,6 +18,10 @@ class PushService {
 
   final ApiClient _api;
   String? _token;
+  bool _listening = false;
+
+  /// Called for pushes that arrive while the app is open (Android shows no system banner then).
+  void Function(String title, String body)? onForegroundMessage;
 
   Future<void> registerDevice() async {
     if (!Env.fcmEnabled || kIsWeb) return;
@@ -28,12 +32,25 @@ class PushService {
       if (perm.authorizationStatus == AuthorizationStatus.denied) return;
       _token = await fm.getToken();
       if (_token == null) return;
-      await _api.post<Json>('/notifications/devices',
-          body: {'token': _token, 'platform': Platform.isIOS ? 'ios' : 'android'});
-      fm.onTokenRefresh.listen((t) async {
-        _token = t;
-        await _api.post<Json>('/notifications/devices', body: {'token': t, 'platform': Platform.isIOS ? 'ios' : 'android'});
+      await _api.post<Json>('/notifications/devices', body: {
+        'token': _token,
+        'platform': Platform.isIOS ? 'ios' : 'android'
       });
+      if (!_listening) {
+        _listening = true;
+        FirebaseMessaging.onMessage.listen((m) {
+          final n = m.notification;
+          if (n != null) onForegroundMessage?.call(n.title ?? '', n.body ?? '');
+        });
+        // Registered once: each sign-in used to add another listener.
+        fm.onTokenRefresh.listen((t) async {
+          _token = t;
+          try {
+            await _api.post<Json>('/notifications/devices',
+                body: {'token': t, 'platform': Platform.isIOS ? 'ios' : 'android'});
+          } catch (_) {}
+        });
+      }
     } catch (e) {
       debugPrint('Push registration skipped: $e');
     }

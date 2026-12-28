@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -104,7 +104,7 @@ def announcements(page: int = 1, page_size: int = 20, ctx: TenantContext = Depen
 
 
 @ann_router.post("", response_model=AnnouncementOut, status_code=201)
-def create_announcement(body: AnnouncementIn,
+def create_announcement(body: AnnouncementIn, background: BackgroundTasks,
                         ctx: TenantContext = Depends(require_perm("notifications.send", write=True)),
                         db: Session = Depends(get_db)):
-    return publish_announcement(db, ctx, body)
+    return publish_announcement(db, ctx, body, background)

@@ -5,13 +5,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import TenantContext, require_perm
+from app.core.entitlements import require_feature
 from app.database.session import get_db
 from app.models import MemberWorkoutAssignment, WorkoutPlan
 from app.repositories.base import get_scoped, scoped
 from app.schemas.gym import AssignmentIn, AssignmentOut, WorkoutPlanIn, WorkoutPlanOut
 from app.services import workout_service as svc
 
-router = APIRouter(prefix="/workouts", tags=["workouts"])
+router = APIRouter(prefix="/workouts", tags=["workouts"], dependencies=[Depends(require_feature("workouts"))])
 PERM = "workouts.manage"
 
 

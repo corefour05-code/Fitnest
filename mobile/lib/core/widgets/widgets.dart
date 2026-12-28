@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../network/api_exception.dart';
 import '../theme/tokens.dart';
+import 'brand.dart';
 import '../utils/format.dart';
+
+export 'brand.dart' show FnLogo;
 
 // ---------------------------------------------------------------- async states
 /// Renders loading / error / empty / data consistently for every screen.
@@ -31,7 +34,9 @@ class AsyncView<T> extends StatelessWidget {
       skipLoadingOnRefresh: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(error: e, onRetry: onRetry),
-      data: (d) => (isEmpty?.call(d) ?? false) ? (empty ?? const EmptyState(title: 'Nothing here yet')) : builder(d),
+      data: (d) => (isEmpty?.call(d) ?? false)
+          ? (empty ?? const EmptyState(title: 'Nothing here yet'))
+          : builder(d),
     );
   }
 }
@@ -46,15 +51,26 @@ class LoadingState extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(FnSpace.xxl),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-            if (label != null) ...[const SizedBox(height: FnSpace.md), Text(label!, style: Theme.of(context).textTheme.bodySmall)],
+            const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2)),
+            if (label != null) ...[
+              const SizedBox(height: FnSpace.md),
+              Text(label!, style: Theme.of(context).textTheme.bodySmall)
+            ],
           ]),
         ),
       );
 }
 
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.title, this.body, this.icon = Icons.inbox_outlined, this.action});
+  const EmptyState(
+      {super.key,
+      required this.title,
+      this.body,
+      this.icon = Icons.inbox_outlined,
+      this.action});
 
   final String title;
   final String? body;
@@ -91,26 +107,44 @@ class ErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final e = error is ApiException ? error as ApiException : null;
+    if (e?.code == 'feature_not_in_plan') {
+      return LockedFeature(
+          title: 'Not in your plan',
+          planNeeded: 'a higher',
+          description: e!.message);
+    }
     return EmptyState(
-      icon: e?.isNetwork == true ? Icons.cloud_off_outlined : (e?.isForbidden == true ? Icons.lock_outline : Icons.error_outline),
-      title: e?.isNetwork == true ? 'You are offline' : (e?.isForbidden == true ? 'Access restricted' : 'Something went wrong'),
+      icon: e?.isNetwork == true
+          ? Icons.cloud_off_outlined
+          : (e?.isForbidden == true ? Icons.lock_outline : Icons.error_outline),
+      title: e?.isNetwork == true
+          ? 'You are offline'
+          : (e?.isForbidden == true
+              ? 'Access restricted'
+              : 'Something went wrong'),
       body: e?.message ?? 'Please try again.',
-      action: onRetry == null ? null : OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+      action: onRetry == null
+          ? null
+          : OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
     );
   }
 }
 
 // ---------------------------------------------------------------- feedback
-void showSuccess(BuildContext context, String message) => ScaffoldMessenger.of(context)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(message)));
+void showSuccess(BuildContext context, String message) =>
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
 
-void showError(BuildContext context, Object error) => ScaffoldMessenger.of(context)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(
-    backgroundColor: FnColors.danger,
-    content: Text(error is ApiException ? error.message : 'Something went wrong. Please try again.'),
-  ));
+void showError(BuildContext context, Object error) =>
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        backgroundColor: FnColors.danger,
+        content: Text(error is ApiException
+            ? error.message
+            : 'Something went wrong. Please try again.'),
+      ));
 
 Future<bool> confirmAction(
   BuildContext context, {
@@ -125,9 +159,13 @@ Future<bool> confirmAction(
       title: Text(title),
       content: Text(message),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel')),
         FilledButton(
-          style: destructive ? FilledButton.styleFrom(backgroundColor: FnColors.danger) : null,
+          style: destructive
+              ? FilledButton.styleFrom(backgroundColor: FnColors.danger)
+              : null,
           onPressed: () => Navigator.pop(c, true),
           child: Text(confirmLabel),
         ),
@@ -138,7 +176,8 @@ Future<bool> confirmAction(
 }
 
 /// Runs an async write with a busy flag, success message and error snackbar.
-Future<T?> runAction<T>(BuildContext context, Future<T> Function() action, {String? success}) async {
+Future<T?> runAction<T>(BuildContext context, Future<T> Function() action,
+    {String? success}) async {
   try {
     final r = await action();
     if (context.mounted && success != null) showSuccess(context, success);
@@ -161,20 +200,34 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: FnSpace.xl, bottom: FnSpace.sm),
         child: Row(children: [
-          Expanded(child: Text(title.toUpperCase(), style: Theme.of(context).textTheme.labelSmall)),
+          Expanded(
+              child: Text(title.toUpperCase(),
+                  style: Theme.of(context).textTheme.labelSmall)),
           if (action != null)
             GestureDetector(
               onTap: onAction,
-              child: Text(action!, style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface)),
+              child: Text(action!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface)),
             ),
         ]),
       );
 }
 
 class StatCard extends StatelessWidget {
-  const StatCard({super.key, required this.label, required this.value, this.caption, this.icon, this.onTap, this.tone});
+  const StatCard(
+      {super.key,
+      required this.label,
+      required this.value,
+      this.caption,
+      this.icon,
+      this.onTap,
+      this.tone,
+      this.accent});
 
+  /// Icon colour when the value itself is neutral.
+  final Color? accent;
   final String label;
   final String value;
   final String? caption;
@@ -191,19 +244,39 @@ class StatCard extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(FnSpace.lg),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Expanded(child: Text(label, style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis)),
-              if (icon != null) Icon(icon, size: 16, color: tone ?? FnColors.muted),
+              Expanded(
+                  child: Text(label,
+                      style: t.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis)),
+              if (icon != null)
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: (tone ?? accent ?? FnColors.ink)
+                        .withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(FnRadius.sm),
+                  ),
+                  child: Icon(icon,
+                      size: 16, color: tone ?? accent ?? FnColors.ink),
+                ),
             ]),
             const SizedBox(height: FnSpace.sm),
             Text(value,
-                style: t.headlineSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()], color: tone),
+                style: t.headlineSmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: tone),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis),
             if (caption != null) ...[
               const SizedBox(height: 2),
-              Text(caption!, style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(caption!,
+                  style: t.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
             ],
           ]),
         ),
@@ -224,7 +297,9 @@ class StatGrid extends StatelessWidget {
         return Wrap(
           spacing: FnSpace.md,
           runSpacing: FnSpace.md,
-          children: [for (final child in children) SizedBox(width: w, child: child)],
+          children: [
+            for (final child in children) SizedBox(width: w, child: child)
+          ],
         );
       });
 }
@@ -260,9 +335,12 @@ class StatusBadge extends StatelessWidget {
     final (bg, fg) = _statusColors[status] ?? (FnColors.paper, FnColors.muted);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
-      child: Text(label ?? titleCase(status == 'none' ? 'no membership' : status),
-          style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w600)),
+      decoration:
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
+      child: Text(
+          label ?? titleCase(status == 'none' ? 'no membership' : status),
+          style:
+              TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -278,9 +356,14 @@ class Avatar extends StatelessWidget {
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: FnColors.ink, borderRadius: BorderRadius.circular(FnRadius.sm)),
+        decoration: BoxDecoration(
+            color: FnColors.ink,
+            borderRadius: BorderRadius.circular(FnRadius.sm)),
         child: Text(initials(name),
-            style: TextStyle(color: FnColors.lime, fontWeight: FontWeight.w700, fontSize: size * 0.36)),
+            style: TextStyle(
+                color: FnColors.lime,
+                fontWeight: FontWeight.w700,
+                fontSize: size * 0.36)),
       );
 }
 
@@ -294,7 +377,10 @@ class ListCard extends StatelessWidget {
   Widget build(BuildContext context) => Card(
         clipBehavior: Clip.antiAlias,
         child: Column(children: [
-          for (var i = 0; i < children.length; i++) ...[if (i > 0) const Divider(height: 1), children[i]],
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            children[i]
+          ],
         ]),
       );
 }
@@ -310,11 +396,17 @@ class KeyValueRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: FnSpace.lg, vertical: FnSpace.md),
+      padding: const EdgeInsets.symmetric(
+          horizontal: FnSpace.lg, vertical: FnSpace.md),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Text(label, style: t.bodySmall?.copyWith(fontSize: 13))),
+        Expanded(
+            child: Text(label, style: t.bodySmall?.copyWith(fontSize: 13))),
         const SizedBox(width: FnSpace.md),
-        Flexible(child: Text(value, textAlign: TextAlign.right, style: valueStyle ?? t.bodyMedium?.copyWith(fontWeight: FontWeight.w500))),
+        Flexible(
+            child: Text(value,
+                textAlign: TextAlign.right,
+                style: valueStyle ??
+                    t.bodyMedium?.copyWith(fontWeight: FontWeight.w500))),
       ]),
     );
   }
@@ -330,7 +422,8 @@ class ReadOnlyBanner extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: double.infinity,
         color: FnColors.danger.withValues(alpha: 0.08),
-        padding: const EdgeInsets.symmetric(horizontal: FnSpace.lg, vertical: FnSpace.md),
+        padding: const EdgeInsets.symmetric(
+            horizontal: FnSpace.lg, vertical: FnSpace.md),
         child: Row(children: [
           const Icon(Icons.lock_outline, size: 16, color: FnColors.danger),
           const SizedBox(width: FnSpace.sm),
@@ -354,7 +447,8 @@ class SearchField extends StatelessWidget {
   Widget build(BuildContext context) => TextField(
         onChanged: onChanged,
         textInputAction: TextInputAction.search,
-        decoration: InputDecoration(prefixIcon: const Icon(Icons.search, size: 20), hintText: hint),
+        decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search, size: 20), hintText: hint),
       );
 }
 
@@ -366,39 +460,181 @@ class FormBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListView(
-        padding: const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.lg, FnSpace.lg, FnSpace.xxl * 2),
+        padding: const EdgeInsets.fromLTRB(
+            FnSpace.lg, FnSpace.lg, FnSpace.lg, FnSpace.xxl * 2),
         children: [
-          for (final c in children) Padding(padding: const EdgeInsets.only(bottom: FnSpace.md), child: c),
+          for (final c in children)
+            Padding(
+                padding: const EdgeInsets.only(bottom: FnSpace.md), child: c),
         ],
       );
 }
 
 class FnWordmark extends StatelessWidget {
-  const FnWordmark({super.key, required this.name, this.light = false, this.size = 18});
+  const FnWordmark(
+      {super.key, required this.name, this.light = false, this.size = 18});
 
   final String name;
   final bool light;
   final double size;
 
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: size * 1.45,
-          height: size * 1.45,
-          padding: EdgeInsets.symmetric(horizontal: size * 0.3, vertical: size * 0.32),
-          decoration: BoxDecoration(color: light ? FnColors.lime : FnColors.ink, borderRadius: BorderRadius.circular(6)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            for (final w in [1.0, 0.7, 0.42])
-              FractionallySizedBox(
-                widthFactor: w,
-                child: Container(height: size * 0.15, decoration: BoxDecoration(
-                    color: light ? FnColors.ink : FnColors.lime, borderRadius: BorderRadius.circular(1))),
-              ),
-          ]),
-        ),
-        SizedBox(width: size * 0.45),
-        Text(name, style: TextStyle(
-            fontSize: size, fontWeight: FontWeight.w700, letterSpacing: -0.3,
-            color: light ? FnColors.white : FnColors.ink)),
+  Widget build(BuildContext context) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        FnLogo(size: size * 1.6, dark: !light),
+        SizedBox(width: size * 0.5),
+        Text(name,
+            style: TextStyle(
+                fontSize: size,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
+                color: light ? FnColors.white : FnColors.ink)),
       ]);
 }
+
+/// Dark gradient card used at the top of dashboards.
+class HeroCard extends StatelessWidget {
+  const HeroCard(
+      {super.key,
+      required this.child,
+      this.padding = const EdgeInsets.all(FnSpace.xl)});
+
+  final Widget child;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          gradient: FnColors.heroGradient,
+          borderRadius: BorderRadius.circular(FnRadius.lg),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x33101315), blurRadius: 24, offset: Offset(0, 10))
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(FnRadius.lg),
+          child: Stack(children: [
+            // Decorative lime glow in the corner
+            Positioned(
+              right: -60,
+              top: -60,
+              child: Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(colors: [
+                      FnColors.lime.withValues(alpha: 0.20),
+                      FnColors.lime.withValues(alpha: 0),
+                    ])),
+              ),
+            ),
+            Padding(padding: padding, child: child),
+          ]),
+        ),
+      );
+}
+
+/// Round shortcut button with a label (quick actions on dashboards).
+class QuickAction extends StatelessWidget {
+  const QuickAction(
+      {super.key,
+      required this.icon,
+      required this.label,
+      required this.onTap,
+      this.color = FnColors.ink});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(FnRadius.md),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: FnSpace.sm),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(FnRadius.md),
+              ),
+              child: Icon(icon, color: color, size: 24),
+            ),
+            const SizedBox(height: 6),
+            Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: const TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w600, height: 1.2)),
+          ]),
+        ),
+      );
+}
+
+/// Shown instead of a feature the gym's Fitnest plan does not include.
+class LockedFeature extends StatelessWidget {
+  const LockedFeature(
+      {super.key,
+      required this.title,
+      required this.planNeeded,
+      this.description});
+
+  final String title;
+  final String planNeeded;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(FnSpace.xxl),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+                color: FnColors.lime50,
+                borderRadius: BorderRadius.circular(FnRadius.lg)),
+            child: const Icon(Icons.workspace_premium_outlined,
+                color: FnColors.ink, size: 30),
+          ),
+          const SizedBox(height: FnSpace.lg),
+          Text(title, style: t.titleLarge, textAlign: TextAlign.center),
+          const SizedBox(height: FnSpace.xs),
+          Text(description ?? 'Available on the $planNeeded plan and above.',
+              style: t.bodySmall, textAlign: TextAlign.center),
+          const SizedBox(height: FnSpace.lg),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+                color: FnColors.ink, borderRadius: BorderRadius.circular(20)),
+            child: Text(
+                planNeeded == 'a higher'
+                    ? 'Upgrade your plan'
+                    : 'Upgrade to $planNeeded',
+                style: const TextStyle(
+                    color: FnColors.lime,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12)),
+          ),
+          const SizedBox(height: FnSpace.sm),
+          Text('The gym owner can upgrade from Profile, then Fitnest plan.',
+              style: t.bodySmall, textAlign: TextAlign.center),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Lowest plan that includes a feature (for "Available on ..." labels).
+String planFor(String feature) => switch (feature) {
+      'ai_voice' || 'payroll' || 'face_attendance' => 'Premium',
+      _ => 'Standard',
+    };

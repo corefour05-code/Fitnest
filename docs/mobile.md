@@ -66,4 +66,4 @@ the `.ttf` files into `assets/google_fonts/` and list that folder under `flutter
 - Online payment checkout UI for members (backend order creation and verified webhooks exist; a gateway
   SDK such as `razorpay_flutter` still has to be added once credentials exist).
 - CSV export copies to the clipboard; there is no file save or share sheet yet.
-- Gym profile/settings editing and logo upload are web/API only.
+- Gym profile/settings editing and logo upload are web/API only (logo upload waits for object storage).

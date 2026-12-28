@@ -28,6 +28,8 @@ class SaasPlanOut(ORM):
     max_members: int | None
     max_staff: int | None
     features: list
+    feature_flags: list = []
+    quotas: dict = {}
 
 
 class RegisterGymIn(BaseModel):
@@ -75,7 +77,11 @@ class ContactIn(BaseModel):
 @router.get("/config")
 def public_config():
     s = get_settings()
-    return {"app_name": s.app_name, "payment_gateway_configured": s.payment_provider != "none"}
+    return {
+        "app_name": s.app_name,
+        "payment_gateway_configured": s.payment_provider != "none",
+        "simulated_payments_enabled": s.allow_simulated_payments,
+    }
 
 
 @router.get("/plans", response_model=list[SaasPlanOut])

@@ -6,7 +6,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.deps import TenantContext, require_owner
+from app.core.entitlements import FEATURES, usage_summary
 from app.database.session import get_db
 from app.models import GymMember, GymSubscription, SaasInvoice, SaasPlan, StaffProfile, SupportRequest
 from app.schemas.gym import SupportRequestIn
@@ -35,7 +37,12 @@ def current(ctx: TenantContext = Depends(require_owner()), db: Session = Depends
         "trial_ends_at": sub.trial_ends_at, "current_period_end": sub.current_period_end,
         "grace_ends_at": sub.grace_ends_at, "cancel_at_period_end": sub.cancel_at_period_end,
         "usage": {"members": members, "max_members": plan.max_members, "staff": staff, "max_staff": plan.max_staff},
+        "feature_flags": sorted(plan.feature_flags or []),
+        "all_features": FEATURES,
+        "quotas": usage_summary(db, ctx),
         "write_allowed": ctx.write_allowed,
+        "payment_gateway_configured": get_settings().payment_provider != "none",
+        "simulated_payments_enabled": get_settings().allow_simulated_payments,
     }
 
 
@@ -44,14 +51,20 @@ def invoices(ctx: TenantContext = Depends(require_owner()), db: Session = Depend
     rows = db.scalars(select(SaasInvoice).where(SaasInvoice.gym_id == ctx.gym_id)
                       .order_by(SaasInvoice.created_at.desc()))
     return [{"invoice_no": i.invoice_no, "amount": i.amount, "currency": i.currency, "status": i.status,
-             "billing_cycle": i.billing_cycle, "created_at": i.created_at, "paid_at": i.paid_at,
-             "failure_reason": i.failure_reason} for i in rows]
+             "provider": i.provider, "billing_cycle": i.billing_cycle, "created_at": i.created_at,
+             "paid_at": i.paid_at, "failure_reason": i.failure_reason} for i in rows]
 
 
 @router.post("/checkout")
 def checkout(body: CheckoutIn, ctx: TenantContext = Depends(require_owner()), db: Session = Depends(get_db)):
     """Allowed even while read-only, so a lapsed gym can always pay to restore access."""
     return saas_service.create_checkout(db, ctx.gym, ctx.user, body.plan_code, body.billing_cycle)
+
+
+@router.post("/simulate-payment")
+def simulate_payment(body: CheckoutIn, ctx: TenantContext = Depends(require_owner()), db: Session = Depends(get_db)):
+    """Demo/testing checkout while no live payment gateway is connected. Clearly logged as simulated."""
+    return saas_service.simulate_paid_checkout(db, ctx.gym, ctx.user, body.plan_code, body.billing_cycle)
 
 
 @router.post("/cancel")

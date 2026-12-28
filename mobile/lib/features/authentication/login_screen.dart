@@ -52,19 +52,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     return AuthLayout(
       title: 'Sign in',
-      subtitle: 'Use the email or mobile number registered with ${Env.appName}.',
+      subtitle:
+          'Use the email or mobile number registered with ${Env.appName}.',
       child: Form(
         key: _form,
         child: AutofillGroup(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_error != null) InlineError(_error!),
             TextFormField(
               controller: _id,
-              autofillHints: const [AutofillHints.username, AutofillHints.telephoneNumber],
+              autofillHints: const [
+                AutofillHints.username,
+                AutofillHints.telephoneNumber
+              ],
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: 'Email or mobile number'),
-              validator: (v) => Validators.required(v, 'Email or mobile number'),
+              decoration:
+                  const InputDecoration(labelText: 'Email or mobile number'),
+              validator: (v) =>
+                  Validators.required(v, 'Email or mobile number'),
             ),
             const SizedBox(height: FnSpace.md),
             TextFormField(
@@ -77,7 +84,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 labelText: 'Password',
                 suffixIcon: IconButton(
                   tooltip: _obscure ? 'Show password' : 'Hide password',
-                  icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+                  icon: Icon(
+                      _obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 20),
                   onPressed: () => setState(() => _obscure = !_obscure),
                 ),
               ),
@@ -85,13 +96,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(onPressed: () => context.push('/forgot-password'), child: const Text('Forgot password?')),
+              child: TextButton(
+                  onPressed: () => context.push('/forgot-password'),
+                  child: const Text('Forgot password?')),
             ),
             const SizedBox(height: FnSpace.sm),
             FilledButton(
               onPressed: _busy ? null : _submit,
               child: _busy
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: FnColors.white))
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: FnColors.white))
                   : const Text('Continue'),
             ),
             const SizedBox(height: FnSpace.xl),

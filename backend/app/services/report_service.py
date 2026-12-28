@@ -16,7 +16,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import TenantContext
 from app.core.errors import AppError
@@ -56,10 +56,13 @@ def _bounds(ctx, start: date, end: date):
     return gym_day_bounds(ctx.gym, start)[0], gym_day_bounds(ctx.gym, end)[1]
 
 
-def _payments(db, ctx, start, end):
+def _payments(db, ctx, start, end, *, with_member: bool = False):
     lo, hi = _bounds(ctx, start, end)
-    return list(db.scalars(select(Payment).where(Payment.gym_id == ctx.gym_id, Payment.status == "completed",
-                                                 Payment.paid_at >= lo, Payment.paid_at < hi)))
+    stmt = select(Payment).where(Payment.gym_id == ctx.gym_id, Payment.status == "completed",
+                                 Payment.paid_at >= lo, Payment.paid_at < hi)
+    if with_member:
+        stmt = stmt.options(joinedload(Payment.member))
+    return list(db.scalars(stmt))
 
 
 def _refunds(db, ctx, start, end):
@@ -74,17 +77,25 @@ def _live_subs(db, ctx):
                                                                                            "expired")))))
 
 
-def outstanding_rows(db, ctx) -> list[dict]:
+def outstanding_rows(db, ctx, q: str | None = None) -> list[dict]:
     subs = _live_subs(db, ctx)
     fin = financials(db, [s.id for s in subs])
+    owing = [s for s in subs if balance_due(s, fin[s.id][0]) > 0]
+    ids = {s.member_id for s in owing}
+    # One query for all members instead of one per row.
+    members = {m.id: m for m in db.scalars(select(GymMember).where(GymMember.id.in_(ids)))} if ids else {}
+    needle = (q or "").strip().lower()
     rows = []
-    for s in subs:
+    for s in owing:
         due = balance_due(s, fin[s.id][0])
-        if due > 0:
-            m = db.get(GymMember, s.member_id)
-            rows.append({"subscription_id": s.id, "member_id": m.id, "member_name": m.full_name,
-                         "member_phone": m.phone, "plan_name": s.plan_name, "end_date": s.end_date,
-                         "net_price": money(s.price - s.discount), "amount_paid": fin[s.id][0], "balance_due": due})
+        m = members[s.member_id]
+        if needle and needle not in m.full_name.lower() and needle not in m.phone \
+                and needle not in m.member_code.lower():
+            continue
+        rows.append({"subscription_id": s.id, "member_id": m.id, "member_name": m.full_name,
+                     "member_code": m.member_code,
+                     "member_phone": m.phone, "plan_name": s.plan_name, "end_date": s.end_date,
+                     "net_price": money(s.price - s.discount), "amount_paid": fin[s.id][0], "balance_due": due})
     return sorted(rows, key=lambda r: r["balance_due"], reverse=True)
 
 
@@ -204,7 +215,7 @@ def attendance_trend(db, ctx, start: date, end: date) -> list[dict]:
 
 # ------------------------------------------------------------------ detailed reports
 def collection_report(db, ctx, start, end) -> dict:
-    pays = _payments(db, ctx, start, end)
+    pays = _payments(db, ctx, start, end, with_member=True)
     refunds = _refunds(db, ctx, start, end)
     by_method = defaultdict(lambda: ZERO)
     for p in pays:
@@ -250,17 +261,26 @@ def renewal_report(db, ctx, start, end) -> dict:
         MemberSubscription.gym_id == ctx.gym_id, MemberSubscription.end_date >= start,
         MemberSubscription.end_date <= end, MemberSubscription.status != "cancelled")
         .order_by(MemberSubscription.end_date)))
+    if not subs:
+        return {"summary": {"due": 0, "renewed": 0, "renewal_rate": None}, "rows": []}
+    member_ids = {s.member_id for s in subs}
+    members = {m.id: m for m in db.scalars(select(GymMember).where(GymMember.id.in_(member_ids)))}
+    # One query to fetch latest start_date per member for non-cancelled subscriptions.
+    latest_start = dict(db.execute(
+        select(MemberSubscription.member_id, func.max(MemberSubscription.start_date))
+        .where(MemberSubscription.gym_id == ctx.gym_id, MemberSubscription.member_id.in_(member_ids),
+               MemberSubscription.status != "cancelled")
+        .group_by(MemberSubscription.member_id)
+    ).all())
     rows, renewed = [], 0
     for s in subs:
-        nxt = db.scalar(select(MemberSubscription.id).where(MemberSubscription.member_id == s.member_id,
-                                                            MemberSubscription.start_date > s.start_date,
-                                                            MemberSubscription.status != "cancelled"))
-        renewed += bool(nxt)
-        m = db.get(GymMember, s.member_id)
+        is_renewed = (latest_start.get(s.member_id) or s.start_date) > s.start_date
+        renewed += is_renewed
+        m = members[s.member_id]
         rows.append({"member": m.full_name, "phone": m.phone, "plan": s.plan_name, "end_date": s.end_date,
-                     "renewed": bool(nxt)})
+                     "renewed": is_renewed})
     return {"summary": {"due": len(subs), "renewed": renewed,
-                        "renewal_rate": round(renewed / len(subs) * 100, 1) if subs else None},
+                        "renewal_rate": round(renewed / len(subs) * 100, 1)},
             "rows": rows}
 
 
@@ -300,26 +320,40 @@ def staff_performance(db, ctx, start, end) -> dict:
     lo, hi = _bounds(ctx, start, end)
     staff = list(db.execute(select(GymUser.id, User.full_name).join(User, User.id == GymUser.user_id)
                             .where(GymUser.gym_id == ctx.gym_id, GymUser.role.in_(("owner", "staff")))).all())
+    pay_map = {r[0]: (r[1], money(r[2])) for r in db.execute(
+        select(Payment.recorded_by, func.count(), func.coalesce(func.sum(Payment.amount), 0))
+        .where(Payment.gym_id == ctx.gym_id, Payment.status == "completed",
+               Payment.paid_at >= lo, Payment.paid_at < hi)
+        .group_by(Payment.recorded_by)
+    ).all()}
+    sub_map = dict(db.execute(
+        select(MemberSubscription.created_by, func.count())
+        .where(MemberSubscription.gym_id == ctx.gym_id,
+               MemberSubscription.created_at >= lo, MemberSubscription.created_at < hi)
+        .group_by(MemberSubscription.created_by)
+    ).all())
+    att_map = dict(db.execute(
+        select(Attendance.recorded_by, func.count())
+        .where(Attendance.gym_id == ctx.gym_id, Attendance.check_in_at >= lo, Attendance.check_in_at < hi)
+        .group_by(Attendance.recorded_by)
+    ).all())
+    enq_assigned = dict(db.execute(
+        select(Enquiry.assigned_to, func.count())
+        .where(Enquiry.gym_id == ctx.gym_id, Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end)
+        .group_by(Enquiry.assigned_to)
+    ).all())
+    enq_conv = dict(db.execute(
+        select(Enquiry.assigned_to, func.count())
+        .where(Enquiry.gym_id == ctx.gym_id, Enquiry.status == "converted",
+               Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end)
+        .group_by(Enquiry.assigned_to)
+    ).all())
     rows = []
     for gu_id, name in staff:
-        pays = db.execute(select(func.count(), func.coalesce(func.sum(Payment.amount), 0)).where(
-            Payment.gym_id == ctx.gym_id, Payment.recorded_by == gu_id, Payment.status == "completed",
-            Payment.paid_at >= lo, Payment.paid_at < hi)).one()
-        subs = db.scalar(select(func.count()).select_from(MemberSubscription).where(
-            MemberSubscription.gym_id == ctx.gym_id, MemberSubscription.created_by == gu_id,
-            MemberSubscription.created_at >= lo, MemberSubscription.created_at < hi))
-        checkins = db.scalar(select(func.count()).select_from(Attendance).where(
-            Attendance.gym_id == ctx.gym_id, Attendance.recorded_by == gu_id, Attendance.check_in_at >= lo,
-            Attendance.check_in_at < hi))
-        assigned = db.scalar(select(func.count()).select_from(Enquiry).where(
-            Enquiry.gym_id == ctx.gym_id, Enquiry.assigned_to == gu_id, Enquiry.enquiry_date >= start,
-            Enquiry.enquiry_date <= end))
-        converted = db.scalar(select(func.count()).select_from(Enquiry).where(
-            Enquiry.gym_id == ctx.gym_id, Enquiry.assigned_to == gu_id, Enquiry.status == "converted",
-            Enquiry.enquiry_date >= start, Enquiry.enquiry_date <= end))
-        rows.append({"staff": name, "payments_recorded": pays[0], "amount_collected": money(pays[1]),
-                     "memberships_sold": subs, "check_ins_recorded": checkins, "enquiries_assigned": assigned,
-                     "enquiries_converted": converted})
+        pc, pa = pay_map.get(gu_id, (0, ZERO))
+        rows.append({"staff": name, "payments_recorded": pc, "amount_collected": pa,
+                     "memberships_sold": sub_map.get(gu_id, 0), "check_ins_recorded": att_map.get(gu_id, 0),
+                     "enquiries_assigned": enq_assigned.get(gu_id, 0), "enquiries_converted": enq_conv.get(gu_id, 0)})
     return {"rows": rows}
 
 

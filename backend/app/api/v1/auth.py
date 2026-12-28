@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.deps import AuthContext, client_ip, get_auth
@@ -46,8 +46,8 @@ def logout_all(auth: AuthContext = Depends(get_auth), db: Session = Depends(get_
 
 
 @router.post("/password/forgot", response_model=Message, status_code=202)
-def forgot(body: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
-    auth_service.request_password_reset(db, body.identifier, ip=client_ip(request))
+def forgot(body: ForgotPasswordIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
+    auth_service.request_password_reset(db, body.identifier, ip=client_ip(request), background=background)
     return {"message": "If an account exists for these details, a reset code has been sent."}
 
 

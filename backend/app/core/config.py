@@ -39,8 +39,10 @@ class Settings(BaseSettings):
     # CORS — comma separated list of allowed origins
     cors_origins: str = "http://localhost:3000"
 
-    # Payments — gym member payments and Fitnest SaaS payments use separate accounts if desired
+    # Payments — gym member payments are recorded manually. Fitnest SaaS billing uses
+    # simulation mode only while PAYMENT_PROVIDER=none (automatically disabled once a gateway is set).
     payment_provider: str = "none"  # none | razorpay | cashfree
+    simulated_payments_enabled: bool | None = None
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
@@ -85,6 +87,12 @@ class Settings(BaseSettings):
     @property
     def assistant_enabled(self) -> bool:
         return bool(self.sarvam_api_key)
+
+    @property
+    def allow_simulated_payments(self) -> bool:
+        if self.simulated_payments_enabled is not None:
+            return self.simulated_payments_enabled
+        return self.payment_provider == "none"
 
     @field_validator("database_url")
     @classmethod

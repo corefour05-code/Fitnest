@@ -31,14 +31,19 @@ Future<bool?> showRecordPaymentSheet(
     builder: (_) => _RecordPaymentSheet(
       memberId: memberId,
       memberName: memberName,
-      memberships: memberships.where((m) => toNum(m['balance_due']) > 0).toList(),
+      memberships:
+          memberships.where((m) => toNum(m['balance_due']) > 0).toList(),
       preselect: preselectSubscriptionId,
     ),
   );
 }
 
 class _RecordPaymentSheet extends ConsumerStatefulWidget {
-  const _RecordPaymentSheet({required this.memberId, required this.memberName, required this.memberships, this.preselect});
+  const _RecordPaymentSheet(
+      {required this.memberId,
+      required this.memberName,
+      required this.memberships,
+      this.preselect});
 
   final String memberId;
   final String memberName;
@@ -46,7 +51,8 @@ class _RecordPaymentSheet extends ConsumerStatefulWidget {
   final String? preselect;
 
   @override
-  ConsumerState<_RecordPaymentSheet> createState() => _RecordPaymentSheetState();
+  ConsumerState<_RecordPaymentSheet> createState() =>
+      _RecordPaymentSheetState();
 }
 
 class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
@@ -62,7 +68,10 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
   @override
   void initState() {
     super.initState();
-    _subId = widget.preselect ?? (widget.memberships.isNotEmpty ? widget.memberships.first['id'] as String : null);
+    _subId = widget.preselect ??
+        (widget.memberships.isNotEmpty
+            ? widget.memberships.first['id'] as String
+            : null);
     _syncAmount();
   }
 
@@ -110,19 +119,23 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
     final t = Theme.of(context).textTheme;
     final needsRef = _method != 'cash';
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(FnSpace.xl, 0, FnSpace.xl, FnSpace.xl),
+        padding:
+            const EdgeInsets.fromLTRB(FnSpace.xl, 0, FnSpace.xl, FnSpace.xl),
         child: Form(
           key: _form,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('Record payment', style: t.titleLarge),
             Text(widget.memberName, style: t.bodySmall),
             const SizedBox(height: FnSpace.lg),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: FnSpace.md),
-                child: Text(_error!, style: const TextStyle(color: FnColors.danger)),
+                child: Text(_error!,
+                    style: const TextStyle(color: FnColors.danger)),
               ),
             if (widget.memberships.isNotEmpty) ...[
               DropdownButtonFormField<String?>(
@@ -132,9 +145,12 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
                   for (final m in widget.memberships)
                     DropdownMenuItem(
                       value: m['id'] as String,
-                      child: Text('${m['plan_name']} · due ${money(m['balance_due'], currency: currency)}'),
+                      child: Text(
+                          '${m['plan_name']} · due ${money(m['balance_due'], currency: currency)}'),
                     ),
-                  const DropdownMenuItem(value: null, child: Text('Other (not linked to a membership)')),
+                  const DropdownMenuItem(
+                      value: null,
+                      child: Text('Other (not linked to a membership)')),
                 ],
                 onChanged: (v) => setState(() {
                   _subId = v;
@@ -145,8 +161,12 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
             ],
             TextFormField(
               controller: _amount,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(labelText: 'Amount', prefixText: '${money(0, currency: currency).replaceAll('0', '')} '),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                  labelText: 'Amount',
+                  prefixText:
+                      '${money(0, currency: currency).replaceAll('0', '')} '),
               validator: (v) => Validators.amount(v),
             ),
             const SizedBox(height: FnSpace.md),
@@ -154,20 +174,30 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
             const SizedBox(height: FnSpace.xs),
             Wrap(spacing: FnSpace.sm, children: [
               for (final (v, l) in paymentMethods)
-                ChoiceChip(label: Text(l), selected: _method == v, onSelected: (_) => setState(() => _method = v)),
+                ChoiceChip(
+                    label: Text(l),
+                    selected: _method == v,
+                    onSelected: (_) => setState(() => _method = v)),
             ]),
             const SizedBox(height: FnSpace.md),
             if (needsRef) ...[
               TextFormField(
                 controller: _ref,
-                decoration: const InputDecoration(labelText: 'Transaction reference'),
-                validator: (v) => needsRef ? Validators.required(v, 'Reference') : null,
+                decoration:
+                    const InputDecoration(labelText: 'Transaction reference'),
+                validator: (v) =>
+                    needsRef ? Validators.required(v, 'Reference') : null,
               ),
               const SizedBox(height: FnSpace.md),
             ],
-            TextFormField(controller: _notes, decoration: const InputDecoration(labelText: 'Notes (optional)')),
+            TextFormField(
+                controller: _notes,
+                decoration:
+                    const InputDecoration(labelText: 'Notes (optional)')),
             const SizedBox(height: FnSpace.xl),
-            FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Saving…' : 'Record payment')),
+            FilledButton(
+                onPressed: _busy ? null : _submit,
+                child: Text(_busy ? 'Saving…' : 'Record payment')),
           ]),
         ),
       ),

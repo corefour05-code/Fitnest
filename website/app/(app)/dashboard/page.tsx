@@ -15,7 +15,12 @@ interface Subscription {
   plan: { code: string; name: string; price_monthly: string; price_annual: string; currency: string; features: string[] };
   trial_ends_at: string | null; current_period_end: string | null; grace_ends_at: string | null; cancel_at_period_end: boolean;
   usage: { members: number; max_members: number | null; staff: number; max_staff: number | null };
+  feature_flags?: string[];
+  all_features?: Record<string, string>;
+  quotas?: Record<string, { used: number; limit: number | null; label: string }>;
   write_allowed: boolean;
+  payment_gateway_configured?: boolean;
+  simulated_payments_enabled?: boolean;
 }
 interface Invoice { invoice_no: string; amount: string; currency: string; status: string; billing_cycle: string; created_at: string; paid_at: string | null; failure_reason: string | null }
 interface Onboarding { completed: boolean; steps: { key: string; label: string; done: boolean; optional?: boolean }[] }
@@ -93,15 +98,38 @@ function SubscriptionCard({ sub, plans, onChange }: { sub: Subscription; plans: 
   const [plan, setPlan] = useState(sub.plan.code);
   const [cycle, setCycle] = useState<"monthly" | "annual">(sub.billing_cycle === "annual" ? "annual" : "monthly");
   const [busy, setBusy] = useState(false);
+  const [showSim, setShowSim] = useState(false);
+  const [simMethod, setSimMethod] = useState<"upi" | "card" | "netbanking">("upi");
   const [msg, setMsg] = useState<{ tone: "error" | "success" | "info"; text: string } | null>(null);
   const chosen = plans.find((p) => p.code === plan);
+  const amount = chosen ? (cycle === "annual" ? chosen.price_annual : chosen.price_monthly) : "0";
+  const aiQuota = sub.quotas?.ai_questions;
 
   async function checkout() {
+    if (sub.simulated_payments_enabled) {
+      setMsg(null);
+      setShowSim(true);
+      return;
+    }
     setBusy(true); setMsg(null);
     try {
       const res = await api<{ invoice_no: string; provider: string }>("/subscription/checkout", { method: "POST", json: { plan_code: plan, billing_cycle: cycle } });
       // The gateway's client SDK completes payment; activation happens only after the verified webhook.
       setMsg({ tone: "info", text: `Invoice ${res.invoice_no} created. Complete payment in the ${res.provider} checkout; your plan activates once the payment is confirmed.` });
+      onChange();
+    } catch (e) {
+      setMsg({ tone: "error", text: (e as ApiError).message });
+    } finally { setBusy(false); }
+  }
+
+  async function confirmSimulatedPayment() {
+    setBusy(true); setMsg(null);
+    try {
+      const res = await api<{ invoice_no: string; plan_name: string; current_period_end: string }>("/subscription/simulate-payment", {
+        method: "POST", json: { plan_code: plan, billing_cycle: cycle },
+      });
+      setShowSim(false);
+      setMsg({ tone: "success", text: `Simulated payment complete (${res.invoice_no}). ${res.plan_name} is now active until ${formatDate(res.current_period_end)}.` });
       onChange();
     } catch (e) {
       setMsg({ tone: "error", text: (e as ApiError).message });
@@ -139,9 +167,29 @@ function SubscriptionCard({ sub, plans, onChange }: { sub: Subscription; plans: 
         <div><p className="tabular text-sm"><b>{sub.usage.members}</b> / {sub.usage.max_members ?? "Unlimited"} members</p>{meter(sub.usage.members, sub.usage.max_members)}</div>
         <div><p className="tabular text-sm"><b>{sub.usage.staff}</b> / {sub.usage.max_staff ?? "Unlimited"} staff</p>{meter(sub.usage.staff, sub.usage.max_staff)}</div>
       </div>
+      {aiQuota && (
+        <div className="mt-4">
+          <p className="tabular text-sm"><b>{aiQuota.used}</b> / {aiQuota.limit === null ? "Unlimited" : aiQuota.limit} AI questions this month</p>
+          {meter(aiQuota.used, aiQuota.limit)}
+        </div>
+      )}
+      {sub.feature_flags && sub.feature_flags.length > 0 && (
+        <div className="mt-5 flex flex-wrap gap-1.5">
+          {sub.feature_flags.map((flag) => (
+            <span key={flag} className="rounded bg-paper px-2 py-0.5 text-xs font-medium text-ink">
+              {sub.all_features?.[flag] ?? flag}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="mt-6 border-t border-line pt-5">
-        <p className="text-sm font-semibold">{sub.status === "active" ? "Change plan or renew" : "Choose a plan and pay"}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold">{sub.status === "active" ? "Change plan or renew" : "Choose a plan and pay"}</p>
+          {sub.simulated_payments_enabled && (
+            <span className="rounded bg-lime px-2 py-0.5 text-[11px] font-semibold text-ink">Simulation mode</span>
+          )}
+        </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
           <select aria-label="Plan" value={plan} onChange={(e) => setPlan(e.target.value)} className="h-10 rounded border border-line bg-white px-3 text-sm">
             {plans.map((p) => <option key={p.code} value={p.code}>{p.name} — {formatMoney(cycle === "annual" ? p.price_annual : p.price_monthly, p.currency)}/{cycle === "annual" ? "yr" : "mo"}</option>)}
@@ -149,14 +197,54 @@ function SubscriptionCard({ sub, plans, onChange }: { sub: Subscription; plans: 
           <select aria-label="Billing period" value={cycle} onChange={(e) => setCycle(e.target.value as "monthly" | "annual")} className="h-10 rounded border border-line bg-white px-3 text-sm">
             <option value="monthly">Monthly</option><option value="annual">Annual</option>
           </select>
-          <Button variant="dark" loading={busy} onClick={checkout} disabled={!chosen}>Pay {chosen ? formatMoney(cycle === "annual" ? chosen.price_annual : chosen.price_monthly, chosen.currency) : ""}</Button>
+          <Button variant="dark" loading={busy} onClick={checkout} disabled={!chosen}>
+            {sub.simulated_payments_enabled ? "Simulate pay " : "Pay "}
+            {chosen ? formatMoney(amount, chosen.currency) : ""}
+          </Button>
         </div>
-        <p className="mt-2 text-xs text-muted">A new plan takes effect when payment is confirmed. Prorated credit is not applied automatically.</p>
+        <p className="mt-2 text-xs text-muted">
+          {sub.simulated_payments_enabled
+            ? "No live payment gateway is connected yet. Clicking above opens a demo checkout to test plan activation immediately."
+            : "A new plan takes effect when payment is confirmed. Prices exclude 18% GST."}
+        </p>
         {msg && <div className="mt-3"><Alert tone={msg.tone}>{msg.text}</Alert></div>}
         {["active", "trial", "past_due"].includes(sub.status) && !sub.cancel_at_period_end && (
           <button onClick={cancel} className="mt-4 text-sm font-medium text-danger hover:underline">Cancel subscription</button>
         )}
       </div>
+
+      {showSim && chosen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4" role="dialog" aria-modal aria-labelledby="sim-title">
+          <div className="w-full max-w-md rounded-md bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="sim-title" className="h-display text-lg">Demo Checkout</h3>
+              <span className="rounded bg-lime px-2 py-0.5 text-[11px] font-semibold text-ink">No real charge</span>
+            </div>
+            <p className="mt-1 text-sm text-muted">Simulated subscription payment for testing while Razorpay/Cashfree is not connected.</p>
+            <div className="mt-4 rounded border border-line bg-paper p-4 text-sm">
+              <div className="flex justify-between"><span>Plan</span><span className="font-semibold">{chosen.name} ({cycle})</span></div>
+              <div className="mt-2 flex justify-between"><span>Subtotal</span><span className="tabular">{formatMoney(amount, chosen.currency)}</span></div>
+              <div className="mt-1 flex justify-between text-xs text-muted"><span>GST (18%, shown for reference)</span><span className="tabular">{formatMoney(String(Math.round(Number(amount) * 0.18)), chosen.currency)}</span></div>
+              <div className="mt-3 flex justify-between border-t border-line pt-2 font-semibold"><span>Simulated charge</span><span className="tabular">{formatMoney(amount, chosen.currency)}</span></div>
+            </div>
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Mock payment method</p>
+              <div className="grid grid-cols-3 gap-2">
+                {([["upi", "UPI"], ["card", "Card"], ["netbanking", "Bank"]] as const).map(([m, label]) => (
+                  <button key={m} type="button" onClick={() => setSimMethod(m)}
+                    className={`rounded border py-2 text-sm font-medium ${simMethod === m ? "border-ink bg-ink text-white" : "border-line bg-white hover:bg-paper"}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setShowSim(false)}>Cancel</Button>
+              <Button variant="dark" loading={busy} onClick={confirmSimulatedPayment}>Complete simulated payment</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

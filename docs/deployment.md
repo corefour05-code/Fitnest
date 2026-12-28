@@ -48,6 +48,34 @@ paid plans.
 
 ## 5. Mobile
 
+### Speed: the API and the database must be in the same region
+
+Every database query is a round trip between Render and Neon. In the same region it takes about 1 ms;
+across an ocean it takes 150–300 ms, and a screen that needs 5 queries then takes over a second.
+Check both regions:
+- Render → fitnest-api → **Settings** → Region.
+- Neon → your project → **Settings** → Region.
+
+If they differ, move the smaller one. A Render service can't change region: create a new web service
+in the right region (New → Blueprint picks `region: singapore` from `render.yaml`), copy every environment
+variable, deploy, then point the website's `NEXT_PUBLIC_API_URL`, `CORS_ORIGINS`, UptimeRobot and the app
+build (`API_URL`) at the new URL, and delete the old service. A Neon project also can't change region:
+create a new project in Singapore and restore a `pg_dump` into it.
+
+### Push notifications (Firebase)
+
+1. https://console.firebase.google.com → Add project (Analytics not needed).
+2. Add app → Android → package name `com.fitnest.fitnest` → download `google-services.json` and put it in
+   `mobile/android/app/` (it is git-ignored; the build applies the Google Services plugin only when the file exists).
+3. Project settings → Service accounts → Generate new private key. In Render set `FCM_ENABLED=true` and
+   `FCM_SERVICE_ACCOUNT_JSON` = the whole JSON file contents.
+4. Build the app with `--dart-define=FCM_ENABLED=true`.
+
+Without this, announcements still reach everyone in the in-app bell (it refreshes every 45 seconds and
+whenever the app is opened), but phones don't get a notification while the app is closed.
+
+### Store builds
+
 Build with `--dart-define=API_URL=https://<api>` and publish through the Play Console and App Store
 Connect. Then put the store URLs in the website's `NEXT_PUBLIC_ANDROID_APP_URL` and `NEXT_PUBLIC_IOS_APP_URL`.
 

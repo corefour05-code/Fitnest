@@ -1,17 +1,23 @@
 """Member self-service. Every query is pinned to the caller's own member record — no IDs are accepted
 for other members, so a member can never read another member's data or any admin data."""
+import uuid
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.crypto import create_qr_token
 from app.core.deps import TenantContext, require_member
-from app.core.errors import NotFound
+from app.core.entitlements import has_feature, require_feature
+from app.core.errors import AppError, NotFound
 from app.database.session import get_db
-from app.models import Announcement, Attendance, GymMember, MemberSubscription, Notification, Payment
-from app.schemas.gym import AttendanceOut, OnlinePaymentIn, PaymentOut, WorkoutPlanOut
+from app.models import Announcement, Attendance, GymMember, MemberSubscription, Notification, Payment, PtSession
+from app.schemas.gym import AttendanceOut, OnlinePaymentIn, PaymentOut, PtFeedbackIn, WorkoutPlanOut
 from app.services import membership_service as ms
 from app.services.common import gym_day_bounds, gym_today
-from app.services.payment_service import create_online_order, refunded_amount
+from app.services.payment_service import create_online_order, refunded_amounts
+from app.services.trainer_service import pt_session_out, pt_sessions_out
 from app.services.workout_service import active_assignment, trainer_info
 
 router = APIRouter(prefix="/me/member", tags=["member portal"])
@@ -44,7 +50,11 @@ def home(ctx: TenantContext = Depends(require_member()), db: Session = Depends(g
         Attendance.member_id == m.id, Attendance.is_voided.is_(False), Attendance.check_in_at >= month_start))
     last_visit = db.scalar(select(func.max(Attendance.check_in_at)).where(Attendance.member_id == m.id,
                                                                          Attendance.is_voided.is_(False)))
-    a = active_assignment(db, ctx.gym_id, m.id)
+    workouts_on = has_feature(ctx, "workouts")
+    a = active_assignment(db, ctx.gym_id, m.id) if workouts_on else None
+    pt_today = db.scalar(select(PtSession).where(
+        PtSession.gym_id == ctx.gym_id, PtSession.member_id == m.id, PtSession.session_date == today)
+        .order_by(PtSession.created_at.desc()).limit(1)) if workouts_on else None
     anns = db.scalars(select(Announcement).where(Announcement.gym_id == ctx.gym_id,
                                                  Announcement.audience.in_(("members", "all")))
                       .order_by(Announcement.created_at.desc()).limit(3))
@@ -59,9 +69,10 @@ def home(ctx: TenantContext = Depends(require_member()), db: Session = Depends(g
             "start_date": current["start_date"], "end_date": current["end_date"],
             "days_remaining": max((current["end_date"] - today).days + 1, 0)
             if current["effective_status"] == "active" else 0},
-        "pending_balance": sum((s["balance_due"] for s in subs), 0),
+        "pending_balance": sum((s["balance_due"] for s in subs), Decimal("0.00")),
         "attendance": {"visits_this_month": visits_month, "last_visit": last_visit},
         "workout_plan": {"name": a.plan.name, "assignment_id": a.id} if a else None,
+        "pt_today": pt_session_out(db, pt_today) if pt_today else None,
         "trainer": trainer_info(db, m.trainer_id),
         "announcements": [{"id": x.id, "title": x.title, "body": x.body, "created_at": x.created_at} for x in anns],
         "unread_notifications": unread,
@@ -86,19 +97,37 @@ def attendance(ctx: TenantContext = Depends(require_member()), db: Session = Dep
 @router.get("/payments", response_model=list[PaymentOut])
 def payments(ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
     m = _me(db, ctx)
-    rows = db.scalars(select(Payment).where(Payment.member_id == m.id, Payment.status.in_(("completed", "reversed")))
-                      .order_by(Payment.paid_at.desc()))
+    rows = list(db.scalars(select(Payment).where(Payment.member_id == m.id, Payment.gym_id == ctx.gym_id,
+                                                 Payment.status.in_(("completed", "reversed")))
+                           .order_by(Payment.paid_at.desc())))
+    refunds = refunded_amounts(db, [p.id for p in rows])
     return [{**PaymentOut.model_validate(p).model_dump(), "member_name": m.full_name,
-             "refunded_amount": refunded_amount(db, p.id)} for p in rows]
+             "refunded_amount": refunds.get(p.id, 0)} for p in rows]
+
+
+@router.get("/qr", dependencies=[Depends(require_feature("qr_attendance"))])
+def my_qr(ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
+    """Short-lived signed QR token for member check-in at the front desk (prevents screenshot sharing)."""
+    m = _me(db, ctx)
+    token, expires_in = create_qr_token(ctx.gym_id, m.id)
+    return {
+        "token": token,
+        "expires_in": expires_in,
+        "member_name": m.full_name,
+        "member_code": m.member_code,
+        "membership_status": m.membership_status,
+        "membership_end_date": m.membership_end_date,
+    }
 
 
 @router.post("/payments/online")
 def pay_online(body: OnlinePaymentIn, ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
-    """Starts a gateway checkout for the member's own balance. Only a verified webhook marks it paid."""
-    return create_online_order(db, ctx, _me(db, ctx), body.subscription_id, body.amount)
+    """Online member payments are disabled. Members pay manually at the gym front desk."""
+    raise AppError("Online membership payments are disabled. Please pay at the gym front desk.",
+                   code="feature_disabled")
 
 
-@router.get("/workout")
+@router.get("/workout", dependencies=[Depends(require_feature("workouts"))])
 def workout(ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
     m = _me(db, ctx)
     a = active_assignment(db, ctx.gym_id, m.id)
@@ -107,6 +136,34 @@ def workout(ctx: TenantContext = Depends(require_member()), db: Session = Depend
     return {"assignment_id": a.id, "start_date": a.start_date, "end_date": a.end_date,
             "trainer_notes": a.trainer_notes, "trainer": trainer_info(db, a.trainer_id),
             "plan": WorkoutPlanOut.model_validate(a.plan)}
+
+
+@router.get("/pt-sessions", dependencies=[Depends(require_feature("workouts"))])
+def my_pt_sessions(ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
+    """Workouts your personal trainer has sent you, newest first."""
+    m = _me(db, ctx)
+    rows = list(db.scalars(select(PtSession).where(PtSession.gym_id == ctx.gym_id, PtSession.member_id == m.id)
+                           .order_by(PtSession.session_date.desc(), PtSession.created_at.desc()).limit(60)))
+    return pt_sessions_out(db, rows)
+
+
+@router.post("/pt-sessions/{session_id}/feedback", dependencies=[Depends(require_feature("workouts"))])
+def pt_feedback(session_id: uuid.UUID, body: PtFeedbackIn, ctx: TenantContext = Depends(require_member()),
+                db: Session = Depends(get_db)):
+    m = _me(db, ctx)
+    x = db.scalar(select(PtSession).where(PtSession.id == session_id, PtSession.gym_id == ctx.gym_id,
+                                          PtSession.member_id == m.id))
+    if not x:
+        raise NotFound("Workout not found")
+    x.status = body.status
+    x.member_feedback = body.feedback
+    db.commit()
+    from app.services.notification_service import notify_gym_user
+    notify_gym_user(db, ctx.gym_id, x.trainer_id, "workout", f"{m.full_name}: workout {body.status}",
+                    body.feedback or x.title, data={"pt_session_id": str(x.id)},
+                    dedupe_key=f"ptfb:{x.id}:{body.status}")
+    db.commit()
+    return pt_session_out(db, x)
 
 
 @router.get("/profile")

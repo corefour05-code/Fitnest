@@ -87,7 +87,7 @@ def login(client, identifier, password) -> Actor:
 _counter = {"n": 0}
 
 
-def register_gym(client, name="Iron Temple", plan="standard", email=None, phone=None, password="Passw0rd!x"):
+def register_gym(client, name="Iron Temple", plan="premium", email=None, phone=None, password="Passw0rd!x"):
     _counter["n"] += 1
     n = _counter["n"]
     email = email or f"owner{n}@example.com"

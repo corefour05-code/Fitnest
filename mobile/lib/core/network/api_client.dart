@@ -10,7 +10,12 @@ typedef Json = Map<String, dynamic>;
 /// HTTP client with bearer auth and single-flight refresh-token rotation.
 /// The client never sends a role or gym id: the server derives both from the session.
 class ApiClient {
-  ApiClient({required this.tokens, required this.cache, Dio? dio, Dio? plainDio, this.onSessionExpired})
+  ApiClient(
+      {required this.tokens,
+      required this.cache,
+      Dio? dio,
+      Dio? plainDio,
+      this.onSessionExpired})
       : _dio = dio ?? Dio(_options()),
         _plain = plainDio ?? Dio(_options()) {
     _dio.interceptors.add(QueuedInterceptorsWrapper(
@@ -23,8 +28,12 @@ class ApiClient {
       },
       onError: (err, handler) async {
         final path = err.requestOptions.path;
-        final isAuthCall = path.startsWith('/auth/login') || path.startsWith('/auth/refresh') || path.startsWith('/auth/password');
-        if (err.response?.statusCode != 401 || isAuthCall || err.requestOptions.extra['retried'] == true) {
+        final isAuthCall = path.startsWith('/auth/login') ||
+            path.startsWith('/auth/refresh') ||
+            path.startsWith('/auth/password');
+        if (err.response?.statusCode != 401 ||
+            isAuthCall ||
+            err.requestOptions.extra['retried'] == true) {
           return handler.next(err);
         }
         // Errors are queued, so concurrent 401s arrive one by one. If an earlier one already rotated the
@@ -35,7 +44,8 @@ class ApiClient {
         if (alreadyRefreshed || await _refresh()) {
           final opts = err.requestOptions..extra['retried'] = true;
           // A multipart body is consumed once sent; resend a fresh copy.
-          if (opts.data is FormData) opts.data = (opts.data as FormData).clone();
+          if (opts.data is FormData)
+            opts.data = (opts.data as FormData).clone();
           opts.headers['Authorization'] = 'Bearer ${await tokens.accessToken}';
           try {
             // Retry on the interceptor-free client: a request issued on _dio from inside this queued
@@ -74,9 +84,12 @@ class ApiClient {
     final rt = await tokens.refreshToken;
     if (rt == null) return false;
     try {
-      final res = await _plain.post<Json>('/auth/refresh', data: {'refresh_token': rt});
+      final res =
+          await _plain.post<Json>('/auth/refresh', data: {'refresh_token': rt});
       final data = res.data!;
-      await tokens.save(access: data['access_token'] as String, refresh: data['refresh_token'] as String);
+      await tokens.save(
+          access: data['access_token'] as String,
+          refresh: data['refresh_token'] as String);
       onTokens?.call(data);
       return true;
     } on DioException catch (e) {
@@ -99,7 +112,8 @@ class ApiClient {
       _wrap<T>(() => _dio.get<dynamic>(path, queryParameters: _clean(query)));
 
   /// GET with offline fallback: returns the last cached copy when the network is unavailable.
-  Future<T> getCached<T>(String path, {Map<String, dynamic>? query, required String scope}) async {
+  Future<T> getCached<T>(String path,
+      {Map<String, dynamic>? query, required String scope}) async {
     final key = '$scope|$path|${_clean(query)}';
     try {
       final data = await get<T>(path, query: query);
@@ -113,27 +127,38 @@ class ApiClient {
   }
 
   Future<T> post<T>(String path, {Object? body, bool auth = true}) =>
-      _wrap<T>(() => _dio.post<dynamic>(path, data: body, options: Options(extra: {'auth': auth})));
+      _wrap<T>(() => _dio.post<dynamic>(path,
+          data: body, options: Options(extra: {'auth': auth})));
 
   /// Multipart upload (e.g. a voice recording). [receiveTimeout] allows slow AI responses.
-  Future<T> postForm<T>(String path, FormData form, {Duration? receiveTimeout}) => _wrap<T>(() =>
-      _dio.post<dynamic>(path, data: form, options: Options(receiveTimeout: receiveTimeout)));
+  Future<T> postForm<T>(String path, FormData form,
+          {Duration? receiveTimeout}) =>
+      _wrap<T>(() => _dio.post<dynamic>(path,
+          data: form, options: Options(receiveTimeout: receiveTimeout)));
 
-  Future<T> postSlow<T>(String path, {Object? body, Duration receiveTimeout = const Duration(seconds: 90)}) =>
-      _wrap<T>(() => _dio.post<dynamic>(path, data: body, options: Options(receiveTimeout: receiveTimeout)));
+  Future<T> postSlow<T>(String path,
+          {Object? body,
+          Duration receiveTimeout = const Duration(seconds: 90)}) =>
+      _wrap<T>(() => _dio.post<dynamic>(path,
+          data: body, options: Options(receiveTimeout: receiveTimeout)));
 
-  Future<T> patch<T>(String path, {Object? body}) => _wrap<T>(() => _dio.patch<dynamic>(path, data: body));
+  Future<T> patch<T>(String path, {Object? body}) =>
+      _wrap<T>(() => _dio.patch<dynamic>(path, data: body));
 
-  Future<T> put<T>(String path, {Object? body}) => _wrap<T>(() => _dio.put<dynamic>(path, data: body));
+  Future<T> put<T>(String path, {Object? body}) =>
+      _wrap<T>(() => _dio.put<dynamic>(path, data: body));
 
-  Future<void> delete(String path) => _wrap<dynamic>(() => _dio.delete<dynamic>(path));
+  Future<void> delete(String path) =>
+      _wrap<dynamic>(() => _dio.delete<dynamic>(path));
 
-  Future<String> getText(String path, {Map<String, dynamic>? query}) => _wrap<String>(() => _dio.get<String>(
-        path,
-        queryParameters: _clean(query),
-        options: Options(responseType: ResponseType.plain),
-      ));
+  Future<String> getText(String path, {Map<String, dynamic>? query}) =>
+      _wrap<String>(() => _dio.get<String>(
+            path,
+            queryParameters: _clean(query),
+            options: Options(responseType: ResponseType.plain),
+          ));
 
-  static Map<String, dynamic>? _clean(Map<String, dynamic>? q) =>
-      q == null ? null : (Map.of(q)..removeWhere((_, v) => v == null || v == ''));
+  static Map<String, dynamic>? _clean(Map<String, dynamic>? q) => q == null
+      ? null
+      : (Map.of(q)..removeWhere((_, v) => v == null || v == ''));
 }

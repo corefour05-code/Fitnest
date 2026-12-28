@@ -14,6 +14,8 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "attendance.view": ("Attendance", "View member attendance"),
     "attendance.record": ("Attendance", "Check members in and out"),
     "attendance.modify": ("Attendance", "Correct or void attendance records"),
+    "attendance.face_enroll": ("Attendance", "Register or remove member face data"),
+    "attendance.face_kiosk": ("Attendance", "Run the face recognition attendance kiosk"),
     "enquiries.manage": ("Enquiries", "Manage enquiries and follow-ups"),
     "workouts.manage": ("Workouts", "Create and assign workout plans"),
     "notifications.send": ("Notifications", "Send gym announcements"),

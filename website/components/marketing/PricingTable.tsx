@@ -41,11 +41,17 @@ export function PricingTable({ plans, selectable, compact }: { plans: SaasPlan[]
                 <span className="ml-1 text-sm text-muted">/ {cycle === "annual" ? "year" : "month"}</span>
               </div>
               <p className="tabular mt-1 h-5 text-xs text-muted">
-                {cycle === "annual" && saving > 0 ? `${formatMoney(monthlyEquivalent, p.currency)}/month billed annually · save ${formatMoney(saving, p.currency)}` : ""}
+                {cycle === "annual" && saving > 0
+                  ? `${formatMoney(monthlyEquivalent, p.currency)}/mo billed annually · save ${formatMoney(saving, p.currency)}`
+                  : "Excl. 18% GST · Unlimited members & staff"}
               </p>
               <ul className="mt-5 space-y-2.5 border-t border-line pt-5 text-sm">
-                <li className="flex gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />{p.max_members ? `Up to ${p.max_members.toLocaleString("en-IN")} members` : "Unlimited members"}</li>
-                <li className="flex gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />{p.max_staff === null ? "Unlimited staff accounts" : `${p.max_staff} staff accounts`}</li>
+                {p.max_members !== null && (
+                  <li className="flex gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />Up to {p.max_members.toLocaleString("en-IN")} members</li>
+                )}
+                {p.max_staff !== null && (
+                  <li className="flex gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />{p.max_staff} staff accounts</li>
+                )}
                 {p.features.map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" />{f}</li>)}
               </ul>
               <div className="mt-auto pt-6">

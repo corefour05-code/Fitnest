@@ -31,6 +31,16 @@ tests/             pytest suite (incl. Gym A vs Gym B isolation)
   and records from another gym return 404.
 - **Authorization**: owners have every permission; staff have the explicit permissions the owner grants
   (`require_perm`); members only reach `/me/member/*`, which is pinned to their own record.
+- **Plan features and quotas** (`app/core/entitlements.py`): each SaaS plan has `feature_flags`
+  (workouts, expenses, advanced_reports, payroll, ai_assistant, ai_voice, online_payments) and `quotas`
+  (`ai_questions` per month). Gated routers use `Depends(require_feature(...))`, which returns
+  `403 feature_not_in_plan`. Quotas are counted in `usage_counters` with an atomic conditional UPDATE, so
+  two requests at once cannot both take the last unit; a failed AI answer gives its unit back.
+  The super-admin edits flags and quotas per plan; unknown names are rejected.
+- **Trainers and PT**: `gym_members.trainer_id` assigns an owner or staff trainer (every plan). A
+  membership plan marked `is_personal_training` makes the member a PT client. `/trainer/*` shows a trainer
+  only their own clients, and lets them send dated workouts (`pt_sessions`, Standard and above). The member
+  marks each one done or missed, with a note.
 - **Subscription enforcement**: when a gym's Fitnest subscription is suspended/expired/cancelled, writes
   return `402 subscription_inactive` and data stays readable. Nothing is deleted.
 - **Money**: `Numeric(12,2)`, serialized as strings. Payments are never deleted: corrections are

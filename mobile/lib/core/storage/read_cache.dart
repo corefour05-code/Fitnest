@@ -10,8 +10,8 @@ class ReadCache {
   final SharedPreferences _prefs;
   static const _prefix = 'fn_cache:';
 
-  Future<void> put(String key, Object? data) =>
-      _prefs.setString('$_prefix$key', jsonEncode({'at': DateTime.now().toIso8601String(), 'data': data}));
+  Future<void> put(String key, Object? data) => _prefs.setString('$_prefix$key',
+      jsonEncode({'at': DateTime.now().toIso8601String(), 'data': data}));
 
   ({Object? data, DateTime at})? get(String key) {
     final raw = _prefs.getString('$_prefix$key');
@@ -26,7 +26,8 @@ class ReadCache {
 
   /// Called on logout and workspace switch so one person's data never leaks into another's view.
   Future<void> clear() async {
-    for (final k in _prefs.getKeys().where((k) => k.startsWith(_prefix)).toList()) {
+    for (final k
+        in _prefs.getKeys().where((k) => k.startsWith(_prefix)).toList()) {
       await _prefs.remove(k);
     }
   }

@@ -20,6 +20,15 @@ def refunded_amount(db: Session, payment_id: uuid.UUID) -> Decimal:
     return money(db.scalar(select(func.coalesce(func.sum(Refund.amount), 0)).where(Refund.payment_id == payment_id)))
 
 
+def refunded_amounts(db: Session, payment_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
+    """Refunded totals for many payments in a single query."""
+    if not payment_ids:
+        return {}
+    rows = db.execute(select(Refund.payment_id, func.coalesce(func.sum(Refund.amount), 0))
+                      .where(Refund.payment_id.in_(payment_ids)).group_by(Refund.payment_id)).all()
+    return {pid: money(total) for pid, total in rows}
+
+
 def _check_against_balance(db: Session, sub: MemberSubscription, amount: Decimal) -> None:
     if sub.status == "cancelled":
         raise AppError("Payments cannot be recorded against a cancelled membership", code="invalid_state")

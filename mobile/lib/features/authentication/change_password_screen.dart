@@ -17,7 +17,8 @@ class ChangePasswordScreen extends ConsumerStatefulWidget {
   const ChangePasswordScreen({super.key});
 
   @override
-  ConsumerState<ChangePasswordScreen> createState() => _ChangePasswordScreenState();
+  ConsumerState<ChangePasswordScreen> createState() =>
+      _ChangePasswordScreenState();
 }
 
 class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
@@ -62,36 +63,47 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
     return AuthLayout(
       showBack: !forced,
       title: forced ? 'Set your password' : 'Change password',
-      subtitle: forced ? 'You signed in with a temporary password. Choose a new one to continue.' : null,
+      subtitle: forced
+          ? 'You signed in with a temporary password. Choose a new one to continue.'
+          : null,
       child: Form(
         key: _form,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (_error != null) InlineError(_error!),
           TextFormField(
             controller: _current,
             obscureText: true,
-            decoration: InputDecoration(labelText: forced ? 'Temporary password' : 'Current password'),
+            decoration: InputDecoration(
+                labelText: forced ? 'Temporary password' : 'Current password'),
             validator: (v) => Validators.required(v, 'Current password'),
           ),
           const SizedBox(height: FnSpace.md),
           TextFormField(
             controller: _new,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'New password', helperText: 'At least 8 characters with letters and numbers'),
+            decoration: const InputDecoration(
+                labelText: 'New password',
+                helperText: 'At least 8 characters with letters and numbers'),
             validator: Validators.password,
           ),
           const SizedBox(height: FnSpace.md),
           TextFormField(
             controller: _confirm,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Confirm new password'),
+            decoration:
+                const InputDecoration(labelText: 'Confirm new password'),
             validator: (v) => v == _new.text ? null : 'Passwords do not match',
           ),
           const SizedBox(height: FnSpace.xl),
-          FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Saving…' : 'Save password')),
+          FilledButton(
+              onPressed: _busy ? null : _submit,
+              child: Text(_busy ? 'Saving…' : 'Save password')),
           if (forced) ...[
             const SizedBox(height: FnSpace.md),
-            TextButton(onPressed: () => ref.read(sessionProvider.notifier).logout(), child: const Text('Sign out')),
+            TextButton(
+                onPressed: () => ref.read(sessionProvider.notifier).logout(),
+                child: const Text('Sign out')),
           ],
         ]),
       ),

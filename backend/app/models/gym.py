@@ -32,7 +32,7 @@ class GymMember(IdMixin, TenantMixin, TimestampMixin, Base):
     joined_on: Mapped[date] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
-    trainer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("gym_users.id"))
+    trainer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("gym_users.id"), index=True)
     # Denormalised from member_subscriptions by membership_service.refresh_member_status (+ nightly job)
     membership_status: Mapped[str] = mapped_column(String(10), default="none", index=True)
     membership_end_date: Mapped[date | None] = mapped_column(Date)
@@ -50,6 +50,8 @@ class MembershipPlan(IdMixin, TenantMixin, TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text)
     benefits: Mapped[list] = mapped_column(JSONType, default=list)
     access_restrictions: Mapped[str | None] = mapped_column(String(255))
+    # Personal training plan: includes gym access plus a dedicated trainer (member.trainer_id).
+    is_personal_training: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -155,11 +157,31 @@ class Attendance(IdMixin, TenantMixin, TimestampMixin, Base):
                                                  index=True)
     check_in_at: Mapped[datetime] = mapped_column(UTCDateTime)
     check_out_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    source: Mapped[str] = mapped_column(String(10), default="staff")  # staff | manual | qr | self
+    source: Mapped[str] = mapped_column(String(10), default="staff")  # staff | manual | qr | self | face
     recorded_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("gym_users.id"))
     corrected_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("gym_users.id"))
     correction_reason: Mapped[str | None] = mapped_column(String(255))
     is_voided: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    member: Mapped[GymMember] = relationship()
+
+
+class MemberFaceTemplate(IdMixin, TenantMixin, TimestampMixin, Base):
+    """Encrypted numeric face embedding for on-device kiosk check-in.
+
+    Stores only the vector (never raw photos) with explicit consent timestamp for DPDP compliance.
+    Deleting this row permanently erases the member's biometric template.
+    """
+    __tablename__ = "member_face_templates"
+    __table_args__ = (UniqueConstraint("gym_id", "member_id", name="gym_member_face_template"),)
+
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("gym_members.id", ondelete="CASCADE"),
+                                                 index=True)
+    embedding_encrypted: Mapped[str] = mapped_column(Text)
+    model_version: Mapped[str] = mapped_column(String(40), default="mobilefacenet_v1")
+    sample_count: Mapped[int] = mapped_column(Integer, default=1)
+    consent_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    enrolled_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("gym_users.id"))
 
     member: Mapped[GymMember] = relationship()
 
@@ -298,6 +320,21 @@ class MemberWorkoutAssignment(IdMixin, TenantMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     plan: Mapped[WorkoutPlan] = relationship()
+
+
+class PtSession(IdMixin, TenantMixin, TimestampMixin, Base):
+    """A trainer's workout for a personal-training client on a given day ("today's workout")."""
+    __tablename__ = "pt_sessions"
+
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("gym_members.id", ondelete="RESTRICT"),
+                                                 index=True)
+    trainer_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("gym_users.id"))
+    session_date: Mapped[date] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(120))
+    workout: Mapped[str] = mapped_column(Text)  # exercises, sets, reps: free text written by the trainer
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="planned")  # planned | done | missed
+    member_feedback: Mapped[str | None] = mapped_column(String(500))
 
 
 # ---------------------------------------------------------------- expenses

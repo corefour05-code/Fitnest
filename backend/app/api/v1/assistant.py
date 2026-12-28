@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.deps import TenantContext, require_owner
+from app.core.entitlements import consume, has_feature, release, require_feature, usage_summary
 from app.core.errors import AppError
 from app.database.session import get_db
 from app.integrations.ai.sarvam import SarvamClient
@@ -36,21 +37,36 @@ def sarvam_factory():
 
 
 @router.get("/status")
-def status(ctx: TenantContext = Depends(require_owner())):
+def status(ctx: TenantContext = Depends(require_owner()), db: Session = Depends(get_db)):
     s = get_settings()
-    return {"enabled": s.assistant_enabled, "voice": s.assistant_enabled,
-            "daily_limit": s.assistant_daily_limit, "tools": svc.available_tools()}
+    in_plan = has_feature(ctx, "ai_assistant")
+    return {"enabled": s.assistant_enabled and in_plan, "configured": s.assistant_enabled, "in_plan": in_plan,
+            "voice": s.assistant_enabled and has_feature(ctx, "ai_voice"), "plan": ctx.plan_name,
+            "usage": usage_summary(db, ctx)["ai_questions"], "tools": svc.available_tools()}
 
 
-@router.post("/chat")
+def _ask(db: Session, ctx: TenantContext, question: str, history: list[dict], client) -> dict:
+    """Counts one question against the plan's monthly allowance; refunded if no answer is produced."""
+    consume(db, ctx, "ai_questions")
+    try:
+        return svc.answer(db, ctx, question, history, client)
+    except Exception:
+        release(db, ctx, "ai_questions")
+        raise
+
+
+@router.post("/chat", dependencies=[Depends(require_feature("ai_assistant"))])
 def chat(body: ChatIn, ctx: TenantContext = Depends(require_owner()), db: Session = Depends(get_db),
          make_client=Depends(sarvam_factory)):
     client = make_client()
-    result = svc.answer(db, ctx, body.message, [t.model_dump() for t in body.history], client)
-    return svc.with_speech(result, client) if body.speak else result
+    result = _ask(db, ctx, body.message, [t.model_dump() for t in body.history], client)
+    # Spoken replies are part of the voice feature; without it the text answer is still returned.
+    if body.speak and has_feature(ctx, "ai_voice"):
+        return svc.with_speech(result, client)
+    return result
 
 
-@router.post("/voice")
+@router.post("/voice", dependencies=[Depends(require_feature("ai_assistant")), Depends(require_feature("ai_voice"))])
 def voice(audio: UploadFile = File(...), history: str = Form("[]"),
           ctx: TenantContext = Depends(require_owner()), db: Session = Depends(get_db),
           make_client=Depends(sarvam_factory)):
@@ -69,9 +85,14 @@ def voice(audio: UploadFile = File(...), history: str = Form("[]"),
     except (ValueError, TypeError):
         turns = []
 
-    heard = client.transcribe(data, audio.filename or "question.m4a", ctype, svc.keyterms(db, ctx))
-    if not heard["transcript"]:
-        raise AppError("Sorry, I couldn't hear that clearly. Please try again.", code="no_speech")
-    result = svc.answer(db, ctx, heard["transcript"], turns, client)
-    result = svc.with_speech(result, client, heard["language_code"])
-    return {"transcript": heard["transcript"], "heard_language": heard["language_code"], **result}
+    consume(db, ctx, "ai_questions")
+    try:
+        heard = client.transcribe(data, audio.filename or "question.m4a", ctype, svc.keyterms(db, ctx))
+        if not heard["transcript"]:
+            raise AppError("Sorry, I couldn't hear that clearly. Please try again.", code="no_speech")
+        result = svc.answer(db, ctx, heard["transcript"], turns, client)
+        result = svc.with_speech(result, client, heard["language_code"])
+        return {"transcript": heard["transcript"], "heard_language": heard["language_code"], **result}
+    except Exception:
+        release(db, ctx, "ai_questions")
+        raise

@@ -13,7 +13,8 @@ import '../authentication/session.dart';
 
 typedef MemberQuery = ({String q, String? status});
 
-final membersPageProvider = FutureProvider.autoDispose.family<Json, MemberQuery>((ref, query) async {
+final membersPageProvider =
+    FutureProvider.autoDispose.family<Json, MemberQuery>((ref, query) async {
   return ref.watch(apiProvider).get<Json>('/members', query: {
     'q': query.q,
     'status': query.status,
@@ -70,12 +71,14 @@ class _MembersListScreenState extends ConsumerState<MembersListScreen> {
           : null,
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.lg, FnSpace.lg, FnSpace.sm),
+          padding: const EdgeInsets.fromLTRB(
+              FnSpace.lg, FnSpace.lg, FnSpace.lg, FnSpace.sm),
           child: SearchField(
             hint: 'Search name, phone or member ID',
             onChanged: (v) {
               _debounce?.cancel();
-              _debounce = Timer(const Duration(milliseconds: 350), () => setState(() => _q = v.trim()));
+              _debounce = Timer(const Duration(milliseconds: 350),
+                  () => setState(() => _q = v.trim()));
             },
           ),
         ),
@@ -106,18 +109,25 @@ class _MembersListScreenState extends ConsumerState<MembersListScreen> {
               isEmpty: (d) => (d['items'] as List).isEmpty,
               empty: EmptyState(
                 icon: Icons.people_outline,
-                title: _q.isEmpty && _status == null ? 'No members yet' : 'No matching members',
-                body: _q.isEmpty && _status == null ? 'Members you register will appear here.' : 'Try a different search or filter.',
+                title: _q.isEmpty && _status == null
+                    ? 'No members yet'
+                    : 'No matching members',
+                body: _q.isEmpty && _status == null
+                    ? 'Members you register will appear here.'
+                    : 'Try a different search or filter.',
               ),
               builder: (d) {
                 final items = (d['items'] as List).cast<Json>();
                 return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(FnSpace.lg, FnSpace.sm, FnSpace.lg, 96),
+                  padding: const EdgeInsets.fromLTRB(
+                      FnSpace.lg, FnSpace.sm, FnSpace.lg, 96),
                   itemCount: items.length + 1,
-                  separatorBuilder: (_, __) => const SizedBox(height: FnSpace.sm),
+                  separatorBuilder: (_, __) =>
+                      const SizedBox(height: FnSpace.sm),
                   itemBuilder: (_, i) {
                     if (i == 0) {
-                      return Text('${d['total']} member${d['total'] == 1 ? '' : 's'}',
+                      return Text(
+                          '${d['total']} member${d['total'] == 1 ? '' : 's'}',
                           style: Theme.of(context).textTheme.bodySmall);
                     }
                     return MemberTile(member: items[i - 1]);
@@ -133,7 +143,8 @@ class _MembersListScreenState extends ConsumerState<MembersListScreen> {
 }
 
 class MemberTile extends StatelessWidget {
-  const MemberTile({super.key, required this.member, this.onTap, this.trailing});
+  const MemberTile(
+      {super.key, required this.member, this.onTap, this.trailing});
 
   final Json member;
   final VoidCallback? onTap;
@@ -153,16 +164,25 @@ class MemberTile extends StatelessWidget {
             Avatar(member['full_name'] as String),
             const SizedBox(width: FnSpace.md),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(member['full_name'] as String, style: t.titleSmall, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 2),
-                Text('${member['member_code']} · ${member['phone']}', style: t.bodySmall),
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(member['full_name'] as String,
+                        style: t.titleSmall, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text('${member['member_code']} · ${member['phone']}',
+                        style: t.bodySmall),
+                  ]),
             ),
             trailing ??
                 Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  StatusBadge(member['is_archived'] == true ? 'archived' : member['membership_status'] as String),
-                  if (end != null) ...[const SizedBox(height: 4), Text('Ends ${dateLabel(end)}', style: t.bodySmall)],
+                  StatusBadge(member['is_archived'] == true
+                      ? 'archived'
+                      : member['membership_status'] as String),
+                  if (end != null) ...[
+                    const SizedBox(height: 4),
+                    Text('Ends ${dateLabel(end)}', style: t.bodySmall)
+                  ],
                 ]),
           ]),
         ),

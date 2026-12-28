@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.entitlements import require_feature
 from app.core.deps import TenantContext, get_tenant, require_owner, require_perm, require_roles
 from app.database.session import get_db
 from app.models import Payroll, StaffLeave, StaffProfile
@@ -93,7 +94,7 @@ def mark_staff_attendance(body: StaffAttendanceIn, ctx: TenantContext = Depends(
     return svc.mark_attendance(db, ctx, body)
 
 
-@router.get("/payroll", response_model=list[PayrollOut])
+@router.get("/payroll", response_model=list[PayrollOut], dependencies=[Depends(require_feature("payroll"))])
 def payroll(period_month: str | None = None, staff_id: uuid.UUID | None = None,
             ctx: TenantContext = Depends(get_tenant), db: Session = Depends(get_db)):
     if ctx.role == "staff":
@@ -109,13 +110,13 @@ def payroll(period_month: str | None = None, staff_id: uuid.UUID | None = None,
     return list(db.scalars(stmt))
 
 
-@router.post("/payroll", response_model=PayrollOut, status_code=201)
+@router.post("/payroll", response_model=PayrollOut, status_code=201, dependencies=[Depends(require_feature("payroll"))])
 def create_payroll(body: PayrollIn, ctx: TenantContext = Depends(require_owner(write=True)),
                    db: Session = Depends(get_db)):
     return svc.create_payroll(db, ctx, body)
 
 
-@router.post("/payroll/{payroll_id}/pay", response_model=PayrollOut)
+@router.post("/payroll/{payroll_id}/pay", response_model=PayrollOut, dependencies=[Depends(require_feature("payroll"))])
 def pay_payroll(payroll_id: uuid.UUID, body: PayrollPayIn, ctx: TenantContext = Depends(require_owner(write=True)),
                 db: Session = Depends(get_db)):
     return svc.pay_payroll(db, ctx, payroll_id, body.payment_method)

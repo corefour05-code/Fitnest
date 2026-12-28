@@ -91,7 +91,7 @@ def test_verified_webhook_activates_subscription(client, db, razorpay):
     assert owner.get("/subscription").json()["status"] == "expired"  # nothing changes before verification
 
     # Forged signature is rejected
-    assert send_webhook(client, order_id, "3999.00", secret="attacker").status_code == 400
+    assert send_webhook(client, order_id, "2499.00", secret="attacker").status_code == 400
     assert owner.get("/subscription").json()["status"] == "expired"
     # Wrong amount does not activate
     r = send_webhook(client, order_id, "1.00", event_id="evt_bad_amount")
@@ -100,14 +100,28 @@ def test_verified_webhook_activates_subscription(client, db, razorpay):
 
     co = owner.post("/subscription/checkout", {"plan_code": "premium", "billing_cycle": "monthly"}).json()
     order_id = co["checkout"]["order_id"]
-    assert send_webhook(client, order_id, "3999.00", event_id="evt_ok").json()["status"] == "ok"
+    assert send_webhook(client, order_id, "2499.00", event_id="evt_ok").json()["status"] == "ok"
     sub = owner.get("/subscription").json()
     assert sub["status"] == "active" and sub["plan"]["code"] == "premium"
     period_end = sub["current_period_end"]
     # Replayed event is idempotent: period is not extended twice
-    assert send_webhook(client, order_id, "3999.00", event_id="evt_ok").json()["status"] == "duplicate"
+    assert send_webhook(client, order_id, "2499.00", event_id="evt_ok").json()["status"] == "duplicate"
     assert owner.get("/subscription").json()["current_period_end"] == period_end
     assert owner.post("/members", {"full_name": "Now allowed", "phone": "+918777777777"}).status_code == 201
+
+
+def test_simulated_payment_activates_plan_only_without_live_gateway(client, db, razorpay=None):
+    owner, reg = register_gym(client, plan="basic")
+    _expire_trial(db, reg["gym_id"])
+    assert owner.get("/subscription").json()["simulated_payments_enabled"] is True
+    r = owner.post("/subscription/simulate-payment", {"plan_code": "premium", "billing_cycle": "annual"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["simulated"] is True and body["status"] == "paid" and body["amount"] == "24999.00"
+    sub = owner.get("/subscription").json()
+    assert sub["status"] == "active" and sub["plan"]["code"] == "premium" and sub["write_allowed"] is True
+    invs = owner.get("/subscription/invoices").json()
+    assert invs[0]["provider"] == "simulation" and invs[0]["status"] == "paid"
 
 
 def test_past_due_grace_then_suspension(client, db):
@@ -124,19 +138,13 @@ def test_past_due_grace_then_suspension(client, db):
     assert owner.post("/members", {"full_name": "Blocked", "phone": "+918555555555"}).status_code == 402
 
 
-def test_member_online_payment_via_webhook(client, razorpay):
+def test_member_online_payment_disabled(client):
     owner, _ = register_gym(client)
     plan = make_plan(owner, price="1500.00")
     m = make_member(owner, plan_id=plan["id"], payment="500.00")
     member = login(client, m["member"]["phone"], m["temporary_password"])
     co = member.post("/me/member/payments/online", {"subscription_id": m["subscription_id"]})
-    assert co.status_code == 200, co.text
-    order_id = co.json()["checkout"]["order_id"]
-    assert send_webhook(client, order_id, "1000.00", event_id="evt_member").json()["status"] == "ok"
-    home = member.get("/me/member/home").json()
-    assert home["pending_balance"] == "0.00"
-    pays = member.get("/me/member/payments").json()
-    assert {p["method"] for p in pays} == {"cash", "online"}
+    assert co.status_code == 400 and co.json()["error"]["code"] == "feature_disabled"
 
 
 def test_super_admin_authorization(client, db):

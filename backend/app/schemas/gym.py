@@ -59,6 +59,7 @@ class PlanIn(BaseModel):
     description: str | None = Field(None, max_length=2000)
     benefits: list[str] = Field(default_factory=list, max_length=30)
     access_restrictions: str | None = Field(None, max_length=255)
+    is_personal_training: bool = False
     is_active: bool = True
 
 
@@ -69,6 +70,7 @@ class PlanUpdate(BaseModel):
     description: str | None = Field(None, max_length=2000)
     benefits: list[str] | None = Field(None, max_length=30)
     access_restrictions: str | None = Field(None, max_length=255)
+    is_personal_training: bool | None = None
     is_active: bool | None = None
 
 
@@ -81,6 +83,7 @@ class PlanOut(ORM):
     description: str | None
     benefits: list
     access_restrictions: str | None
+    is_personal_training: bool = False
     is_active: bool
     active_subscriptions: int = 0
 
@@ -163,6 +166,19 @@ class SubscriptionIn(BaseModel):
     plan_id: uuid.UUID
     start_date: date | None = None  # default: today, or the day after the current membership ends
     discount: NonNegMoney = Decimal("0")
+    # Optional payment collected in the same step (renewal / plan change at the desk)
+    payment_amount: NonNegMoney | None = None
+    payment_method: PayMethod | None = None
+    payment_reference: str | None = Field(None, max_length=100)
+
+    @model_validator(mode="after")
+    def _payment(self):
+        if self.payment_amount and self.payment_amount > 0:
+            if not self.payment_method:
+                raise ValueError("Choose how the member paid")
+            if self.payment_method in ("upi", "bank_transfer", "card") and not self.payment_reference:
+                raise ValueError("A transaction reference is required for UPI, card and bank transfers")
+        return self
 
 
 class ChangePlanIn(SubscriptionIn):
@@ -239,6 +255,8 @@ class PaymentOut(ORM):
     id: uuid.UUID
     member_id: uuid.UUID
     member_name: str = ""
+    member_code: str = ""
+    member_phone: str = ""
     subscription_id: uuid.UUID | None
     amount: Decimal
     method: str
@@ -261,6 +279,7 @@ class OutstandingOut(BaseModel):
     subscription_id: uuid.UUID
     member_id: uuid.UUID
     member_name: str
+    member_code: str = ""
     member_phone: str
     plan_name: str
     end_date: date
@@ -584,7 +603,7 @@ class NotificationOut(ORM):
 class AnnouncementIn(BaseModel):
     title: str = Field(min_length=2, max_length=140)
     body: str = Field(min_length=2, max_length=2000)
-    audience: Literal["members", "staff", "all"] = "members"
+    audience: Literal["members", "staff", "all"] = "all"
 
 
 class AnnouncementOut(ORM):
@@ -609,3 +628,24 @@ class DeviceTokenIn(BaseModel):
 class SupportRequestIn(BaseModel):
     subject: str = Field(min_length=3, max_length=160)
     message: str = Field(min_length=5, max_length=5000)
+
+
+# ---------------------------------------------------------------- personal training
+class PtSessionIn(BaseModel):
+    session_date: date | None = None  # default: today
+    title: str = Field(min_length=2, max_length=120)
+    workout: str = Field(min_length=2, max_length=5000)
+    notes: str | None = Field(None, max_length=2000)
+
+
+class PtSessionUpdate(BaseModel):
+    session_date: date | None = None
+    title: str | None = Field(None, min_length=2, max_length=120)
+    workout: str | None = Field(None, min_length=2, max_length=5000)
+    notes: str | None = Field(None, max_length=2000)
+    status: Literal["planned", "done", "missed"] | None = None
+
+
+class PtFeedbackIn(BaseModel):
+    status: Literal["done", "missed"]
+    feedback: str | None = Field(None, max_length=500)

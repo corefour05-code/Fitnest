@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Push notifications (Firebase). Add android/app/google-services.json from your Firebase project and build
+// with --dart-define=FCM_ENABLED=true. Without the file the app builds normally, with in-app notifications only.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.fitnest.fitnest"
     compileSdk = flutter.compileSdkVersion

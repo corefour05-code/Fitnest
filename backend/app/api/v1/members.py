@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -6,17 +7,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import TenantContext, require_perm
+from app.core.entitlements import has_feature
 from app.core.errors import Forbidden
 from app.database.session import get_db
-from app.models import Attendance, GymMember, MemberSubscription, Payment
+from app.models import Attendance, GymMember, MemberFaceTemplate, MemberSubscription, Payment
 from app.repositories.base import get_scoped, paginate, scoped
 from app.schemas.common import Page
 from app.schemas.gym import (AttendanceOut, ChangePlanIn, ExtendIn, MemberCreatedOut, MemberIn, MemberOut,
                              MemberUpdate, PaymentOut, ReasonIn, SubscriptionIn, SubscriptionOut)
 from app.services import membership_service as ms
 from app.services.common import gym_today
-from app.services.payment_service import refunded_amount
-from app.services.workout_service import active_assignment
+from app.services.payment_service import refunded_amounts
+from app.services.trainer_service import current_pt_plan
+from app.services.workout_service import active_assignment, trainer_info
 
 router = APIRouter(prefix="/members", tags=["members"])
 
@@ -30,6 +33,7 @@ def list_members(q: str | None = Query(None, max_length=100),
                  status: Literal["active", "expired", "frozen", "cancelled", "none", "archived"] | None = None,
                  expiring_within_days: int | None = Query(None, ge=0, le=90),
                  sort: Literal["name", "-created_at", "membership_end_date"] = "-created_at",
+                 trainer_id: uuid.UUID | None = None,
                  page: int = 1, page_size: int = 25,
                  ctx: TenantContext = Depends(require_perm("members.view")), db: Session = Depends(get_db)):
     today = gym_today(ctx.gym)
@@ -49,6 +53,8 @@ def list_members(q: str | None = Query(None, max_length=100),
         from datetime import timedelta
         stmt = stmt.where(GymMember.membership_status == "active", GymMember.membership_end_date >= today,
                           GymMember.membership_end_date <= today + timedelta(days=expiring_within_days))
+    if trainer_id:
+        stmt = stmt.where(GymMember.trainer_id == trainer_id)
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(GymMember.full_name.ilike(like) | GymMember.phone.ilike(like)
@@ -81,16 +87,23 @@ def get_member(member_id: uuid.UUID, ctx: TenantContext = Depends(require_perm("
                            .order_by(MemberSubscription.start_date.desc())))
     out = {"member": member_out(m), "memberships": ms.subscription_out(db, subs, today)}
     if ctx.has("payments.view"):
-        pays = db.scalars(select(Payment).where(Payment.member_id == m.id, Payment.gym_id == ctx.gym_id)
-                          .order_by(Payment.paid_at.desc()).limit(50))
+        pays = list(db.scalars(select(Payment).where(Payment.member_id == m.id, Payment.gym_id == ctx.gym_id)
+                               .order_by(Payment.paid_at.desc()).limit(50)))
+        refunds = refunded_amounts(db, [p.id for p in pays])  # one query, not one per payment
         out["payments"] = [{**PaymentOut.model_validate(p).model_dump(), "member_name": m.full_name,
-                            "refunded_amount": refunded_amount(db, p.id)} for p in pays]
-        out["balance_due"] = sum((s["balance_due"] for s in out["memberships"]), 0)
+                            "refunded_amount": refunds.get(p.id, Decimal("0.00"))} for p in pays]
+        out["balance_due"] = sum((s["balance_due"] for s in out["memberships"]), Decimal("0.00"))
     if ctx.has("attendance.view"):
         visits = db.scalars(select(Attendance).where(Attendance.member_id == m.id, Attendance.gym_id == ctx.gym_id)
                             .order_by(Attendance.check_in_at.desc()).limit(30))
         out["attendance"] = [AttendanceOut.model_validate(a).model_dump() for a in visits]
-    a = active_assignment(db, ctx.gym_id, m.id)
+    out["trainer"] = trainer_info(db, m.trainer_id)
+    out["is_personal_training"] = m.id in current_pt_plan(db, ctx.gym_id, [m.id], today)
+    face_tpl = db.scalar(select(MemberFaceTemplate).where(
+        MemberFaceTemplate.gym_id == ctx.gym_id, MemberFaceTemplate.member_id == m.id))
+    out["face_enrolled"] = face_tpl is not None
+    out["face_consent_at"] = face_tpl.consent_at if face_tpl else None
+    a = active_assignment(db, ctx.gym_id, m.id) if has_feature(ctx, "workouts") else None
     out["workout_plan"] = {"assignment_id": a.id, "plan_id": a.plan_id, "plan_name": a.plan.name,
                            "start_date": a.start_date, "end_date": a.end_date} if a else None
     return out
@@ -124,6 +137,13 @@ def add_membership(member_id: uuid.UUID, body: SubscriptionIn,
                    db: Session = Depends(get_db)):
     sub = ms.add_subscription(db, ctx, member_id, body)
     return ms.subscription_out(db, [sub], gym_today(ctx.gym))[0]
+
+
+@router.get("/{member_id}/memberships/preview", summary="Dates and amounts before renewing or changing plan")
+def preview_membership(member_id: uuid.UUID, plan_id: uuid.UUID, change_from: uuid.UUID | None = None,
+                       ctx: TenantContext = Depends(require_perm("memberships.manage")),
+                       db: Session = Depends(get_db)):
+    return ms.preview_membership(db, ctx, member_id, plan_id, change_from)
 
 
 sub_router = APIRouter(prefix="/memberships", tags=["members"])

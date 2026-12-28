@@ -79,6 +79,32 @@ class PushSender:
             return "failed"
 
 
+    def send_many(self, tokens: list[str], title: str, body: str, data: dict | None = None) -> tuple[set[str], set[str]]:
+        """Sends to any number of devices (FCM allows 500 per call). Returns (delivered, dead) tokens;
+        dead tokens belong to uninstalled apps and should be deleted."""
+        ok: set[str] = set()
+        dead: set[str] = set()
+        if not self.enabled or not tokens:
+            return ok, dead
+        from firebase_admin import messaging
+        payload = {k: str(v) for k, v in (data or {}).items()}
+        for i in range(0, len(tokens), 500):
+            chunk = tokens[i:i + 500]
+            try:
+                resp = messaging.send_each_for_multicast(
+                    messaging.MulticastMessage(tokens=chunk, notification=messaging.Notification(title=title, body=body),
+                                               data=payload), app=self._app)
+            except Exception:
+                log.exception("push delivery failed")
+                continue
+            for tok, r in zip(chunk, resp.responses):
+                if r.success:
+                    ok.add(tok)
+                elif isinstance(r.exception, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
+                    dead.add(tok)
+        return ok, dead
+
+
 _push: PushSender | None = None
 
 

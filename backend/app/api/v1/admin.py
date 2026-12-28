@@ -5,11 +5,12 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_platform_admin
+from app.core.entitlements import FEATURES, QUOTAS
 from app.core.errors import NotFound
 from app.core.security import utcnow
 from app.database.session import get_db
@@ -20,6 +21,22 @@ from app.services import saas_service
 from app.services.common import audit
 
 router = APIRouter(prefix="/admin", tags=["super admin"])
+
+
+def _valid_flags(v: list[str]) -> list[str]:
+    unknown = sorted(set(v) - set(FEATURES))
+    if unknown:
+        raise ValueError(f"Unknown features: {', '.join(unknown)}. Valid: {', '.join(FEATURES)}")
+    return sorted(set(v))
+
+
+def _valid_quotas(v: dict[str, int]) -> dict[str, int]:
+    unknown = sorted(set(v) - set(QUOTAS))
+    if unknown:
+        raise ValueError(f"Unknown quotas: {', '.join(unknown)}. Valid: {', '.join(QUOTAS)}")
+    if any(n < 0 for n in v.values()):
+        raise ValueError("Quotas cannot be negative")
+    return v
 
 
 class SaasPlanIn(BaseModel):
@@ -33,9 +50,14 @@ class SaasPlanIn(BaseModel):
     max_members: int | None = Field(None, ge=1)
     max_staff: int | None = Field(None, ge=0)
     features: list[str] = Field(default_factory=list, max_length=40)
+    feature_flags: list[str] = Field(default_factory=list, max_length=40)
+    quotas: dict[str, int] = Field(default_factory=dict)
     is_active: bool = True
     is_public: bool = True
     sort_order: int = 0
+
+    _flags = field_validator("feature_flags")(lambda cls, v: _valid_flags(v))
+    _quotas = field_validator("quotas")(lambda cls, v: _valid_quotas(v))
 
 
 class SaasPlanUpdate(BaseModel):
@@ -47,9 +69,14 @@ class SaasPlanUpdate(BaseModel):
     max_members: int | None = Field(None, ge=1)
     max_staff: int | None = Field(None, ge=0)
     features: list[str] | None = Field(None, max_length=40)
+    feature_flags: list[str] | None = Field(None, max_length=40)
+    quotas: dict[str, int] | None = None
     is_active: bool | None = None
     is_public: bool | None = None
     sort_order: int | None = None
+
+    _flags = field_validator("feature_flags")(lambda cls, v: None if v is None else _valid_flags(v))
+    _quotas = field_validator("quotas")(lambda cls, v: None if v is None else _valid_quotas(v))
 
 
 class GymStatusIn(BaseModel):
@@ -83,7 +110,7 @@ class PlatformAnnouncementIn(BaseModel):
 def _plan_dict(p: SaasPlan) -> dict:
     return {c: getattr(p, c) for c in ("id", "code", "name", "description", "price_monthly", "price_annual",
                                        "currency", "trial_days", "max_members", "max_staff", "features",
-                                       "is_active", "is_public", "sort_order")}
+                                       "feature_flags", "quotas", "is_active", "is_public", "sort_order")}
 
 
 @router.get("/overview")
@@ -119,16 +146,22 @@ def gyms(q: str | None = Query(None, max_length=100), status: str | None = None,
     if status:
         stmt = stmt.where(Gym.status == status)
     res = paginate(db, stmt.order_by(Gym.created_at.desc()), page, page_size)
+    gids = [g.id for g in res["items"]]
+    sub_map = {s.gym_id: s for s in db.scalars(
+        select(GymSubscription).where(GymSubscription.gym_id.in_(gids)))} if gids else {}
+    pids = {s.plan_id for s in sub_map.values()}
+    plan_map = {p.id: p.name for p in db.scalars(select(SaasPlan).where(SaasPlan.id.in_(pids)))} if pids else {}
+    member_counts = dict(db.execute(
+        select(GymMember.gym_id, func.count()).where(GymMember.gym_id.in_(gids)).group_by(GymMember.gym_id)
+    ).all()) if gids else {}
     items = []
     for g in res["items"]:
-        sub = db.scalar(select(GymSubscription).where(GymSubscription.gym_id == g.id))
-        plan = db.get(SaasPlan, sub.plan_id) if sub else None
+        sub = sub_map.get(g.id)
         items.append({"id": g.id, "name": g.name, "owner_name": g.owner_name, "email": g.email, "phone": g.phone,
                       "city": g.city, "status": g.status, "created_at": g.created_at,
-                      "plan": plan.name if plan else None,
+                      "plan": plan_map.get(sub.plan_id) if sub else None,
                       "subscription_status": saas_service.effective_saas_status(sub) if sub else None,
-                      "members": db.scalar(select(func.count()).select_from(GymMember)
-                                           .where(GymMember.gym_id == g.id))})
+                      "members": member_counts.get(g.id, 0)})
     res["items"] = items
     return res
 
@@ -241,7 +274,9 @@ def saas_payments(status: str | None = None, page: int = 1, page_size: int = 25,
     if status:
         stmt = stmt.where(SaasInvoice.status == status)
     res = paginate(db, stmt.order_by(SaasInvoice.created_at.desc()), page, page_size)
-    res["items"] = [{"invoice_no": i.invoice_no, "gym_id": i.gym_id, "gym_name": db.get(Gym, i.gym_id).name,
+    gids = {i.gym_id for i in res["items"]}
+    gnames = {g.id: g.name for g in db.scalars(select(Gym).where(Gym.id.in_(gids)))} if gids else {}
+    res["items"] = [{"invoice_no": i.invoice_no, "gym_id": i.gym_id, "gym_name": gnames.get(i.gym_id),
                      "amount": i.amount, "currency": i.currency, "status": i.status, "provider": i.provider,
                      "created_at": i.created_at, "paid_at": i.paid_at, "failure_reason": i.failure_reason}
                     for i in res["items"]]
@@ -270,8 +305,10 @@ def support(status: str | None = None, admin: User = Depends(get_platform_admin)
     stmt = select(SupportRequest)
     if status:
         stmt = stmt.where(SupportRequest.status == status)
-    rows = db.scalars(stmt.order_by(SupportRequest.created_at.desc()).limit(200))
-    return [{"id": r.id, "gym_id": r.gym_id, "gym_name": db.get(Gym, r.gym_id).name if r.gym_id else None,
+    rows = list(db.scalars(stmt.order_by(SupportRequest.created_at.desc()).limit(200)))
+    gids = {r.gym_id for r in rows if r.gym_id}
+    gnames = {g.id: g.name for g in db.scalars(select(Gym).where(Gym.id.in_(gids)))} if gids else {}
+    return [{"id": r.id, "gym_id": r.gym_id, "gym_name": gnames.get(r.gym_id) if r.gym_id else None,
              "subject": r.subject, "message": r.message, "status": r.status, "admin_response": r.admin_response,
              "created_at": r.created_at} for r in rows]
 
