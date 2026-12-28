@@ -255,3 +255,37 @@ def change_password(db: Session, auth: AuthContext, current: str, new: str) -> N
     audit(db, action="auth.password_changed", entity_type="user", entity_id=auth.user.id,
           actor_user_id=auth.user.id)
     db.commit()
+
+
+def admin_reset_user_password(db: Session, *, target_user: User, gym_id: uuid.UUID, actor_user_id: uuid.UUID,
+                              new_password: str | None = None, must_change: bool = True) -> dict:
+    """Owner (for staff/members) or permitted staff (for members) resets a user's password.
+
+    Existing passwords are never readable (Argon2id one-way hash). All active sessions are revoked.
+    """
+    import secrets
+    from app.schemas.common import _password_ok
+
+    if new_password and new_password.strip():
+        pw = new_password.strip()
+        try:
+            _password_ok(pw)
+        except ValueError as exc:
+            raise AppError(str(exc), code="weak_password") from exc
+    else:
+        # Always include letters and digits to satisfy _password_ok.
+        pw = f"Fn{secrets.token_urlsafe(6)}9"
+    target_user.password_hash = hash_password(pw)
+    target_user.must_change_password = must_change
+    target_user.failed_login_count = 0
+    target_user.locked_until = None
+    db.execute(update(UserSession).where(UserSession.user_id == target_user.id, UserSession.revoked_at.is_(None))
+               .values(revoked_at=utcnow()))
+    audit(db, action="auth.password_reset_by_manager", entity_type="user", entity_id=target_user.id,
+          gym_id=gym_id, actor_user_id=actor_user_id, changes={"must_change": must_change})
+    db.commit()
+    return {
+        "login": target_user.phone or target_user.email,
+        "temporary_password": pw,
+        "must_change_password": must_change,
+    }

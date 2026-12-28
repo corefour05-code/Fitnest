@@ -270,9 +270,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                                       ? TextDecoration.lineThrough
                                       : null)),
                           subtitle: Text(
-                            '${r['member_code']} · ${timeLabel(r['check_in_at'])} – '
-                            '${r['check_out_at'] == null ? 'in gym' : timeLabel(r['check_out_at'])}'
-                            '${r['source'] == 'manual' ? ' · manual' : ''}',
+                            _formatVisitSubtitle(r),
                             style: t.bodySmall,
                           ),
                           trailing: r['is_voided'] == true
@@ -310,6 +308,33 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       floatingActionButton: fab,
       body: body,
     );
+  }
+
+  String _formatVisitSubtitle(Json r) {
+    final code = r['member_code'] ?? '';
+    final inTime = timeLabel(r['check_in_at']);
+    final mins = (r['duration_minutes'] as int?) ?? 0;
+    String dur = '';
+    if (mins > 0) {
+      final h = mins ~/ 60;
+      final m = mins % 60;
+      dur = h == 0 ? '$m min' : (m == 0 ? '$h hr' : '$h hr $m min');
+    }
+    final src = r['source'] == 'manual'
+        ? ' · manual'
+        : r['source'] == 'face'
+            ? ' · face'
+            : r['source'] == 'qr'
+                ? ' · QR'
+                : '';
+    if (r['check_out_at'] != null) {
+      return '$code · $inTime – ${timeLabel(r['check_out_at'])}'
+          '${dur.isNotEmpty ? ' ($dur)' : ''}$src';
+    }
+    final upd = r['updated_at'];
+    final hasLatest = upd != null && mins > 0;
+    return '$code · In $inTime'
+        '${hasLatest ? ' · Latest ${timeLabel(upd)} ($dur in)' : ' · in gym'}$src';
   }
 
   Widget? _actions(Json r, ActiveWorkspace ws) {

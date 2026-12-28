@@ -8,6 +8,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/utils/format.dart';
+import '../../core/utils/report_export.dart';
 import '../../core/widgets/bar_chart.dart';
 import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
@@ -56,17 +57,53 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   ReportQuery get _q => (name: _name, preset: _preset);
 
-  Future<void> _export() async {
-    final csv = await runAction(
+  Future<void> _exportFormat(String format) async {
+    final ws = ref.read(workspaceProvider)!;
+    final meta = reportTypes.firstWhere((r) => r.$1 == _name);
+    if (format == 'csv') {
+      final csv = await runAction(
+          context,
+          () => ref.read(apiProvider).getText('/reports/$_name/export.csv',
+              query: {'preset': _preset}));
+      if (csv == null || !mounted) return;
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (mounted) {
+        showSuccess(context,
+            'CSV copied to clipboard (${csv.split('\n').length - 1} rows)');
+      }
+      return;
+    }
+    final data = ref.read(reportProvider(_q)).valueOrNull ??
+        await runAction(
+          context,
+          () => ref
+              .read(apiProvider)
+              .get<Json>('/reports/$_name', query: {'preset': _preset}),
+        );
+    if (data == null || !mounted) return;
+    if (format == 'pdf') {
+      await runAction(
         context,
-        () => ref
-            .read(apiProvider)
-            .getText('/reports/$_name/export.csv', query: {'preset': _preset}));
-    if (csv == null || !mounted) return;
-    await Clipboard.setData(ClipboardData(text: csv));
-    if (mounted)
-      showSuccess(context,
-          'CSV copied to clipboard (${csv.split('\n').length - 1} rows)');
+        () => exportReportPdf(
+          gymName: ws.gymName,
+          reportTitle: meta.$2,
+          presetLabel: titleCase(_preset),
+          data: data,
+          currency: ws.currency,
+        ),
+      );
+    } else if (format == 'excel') {
+      await runAction(
+        context,
+        () => exportReportExcel(
+          gymName: ws.gymName,
+          reportTitle: meta.$2,
+          presetLabel: titleCase(_preset),
+          data: data,
+          currency: ws.currency,
+        ),
+      );
+    }
   }
 
   @override
@@ -81,17 +118,49 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final meta = reportTypes.firstWhere((r) => r.$1 == _name);
     return Scaffold(
       appBar: AppBar(title: const Text('Reports'), actions: [
-        IconButton(
-          tooltip:
-              canExport ? 'Export CSV' : 'CSV export is on the Standard plan',
-          icon: Icon(canExport ? Icons.download_outlined : Icons.lock_outline),
-          onPressed: canExport
-              ? _export
-              : () => showError(
-                  context,
-                  ApiException(
-                      'CSV export is available on the Standard plan and above.')),
-        ),
+        if (!canExport)
+          IconButton(
+            tooltip: 'Exports are on the Standard plan',
+            icon: const Icon(Icons.lock_outline),
+            onPressed: () => showError(
+                context,
+                ApiException(
+                    'PDF, Excel and CSV exports are available on the Standard plan and above.')),
+          )
+        else
+          PopupMenuButton<String>(
+            tooltip: 'Download / Share report',
+            icon: const Icon(Icons.download_outlined),
+            onSelected: _exportFormat,
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'pdf',
+                child: Row(children: [
+                  Icon(Icons.picture_as_pdf_outlined,
+                      size: 18, color: FnColors.danger),
+                  SizedBox(width: 8),
+                  Text('Download / Share PDF'),
+                ]),
+              ),
+              PopupMenuItem(
+                value: 'excel',
+                child: Row(children: [
+                  Icon(Icons.table_chart_outlined,
+                      size: 18, color: FnColors.success),
+                  SizedBox(width: 8),
+                  Text('Download / Share Excel (.xlsx)'),
+                ]),
+              ),
+              PopupMenuItem(
+                value: 'csv',
+                child: Row(children: [
+                  Icon(Icons.content_copy_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Text('Copy CSV'),
+                ]),
+              ),
+            ],
+          ),
       ]),
       body: ListView(
           padding: const EdgeInsets.fromLTRB(
@@ -141,12 +210,58 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                         'Collections and attendance reports are on every plan. '
                         '${meta.$2} and the other detailed reports are on Standard and above.'),
               )
-            else
+            else ...[
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: Icon(
+                      canExport
+                          ? Icons.picture_as_pdf_outlined
+                          : Icons.lock_outline,
+                      size: 18,
+                      color: canExport ? FnColors.danger : FnColors.muted,
+                    ),
+                    label: const Text('Export PDF'),
+                    onPressed: canExport
+                        ? () => _exportFormat('pdf')
+                        : () => showError(
+                            context,
+                            ApiException(
+                                'PDF export is available on the Standard plan and above.')),
+                  ),
+                ),
+                const SizedBox(width: FnSpace.sm),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          canExport ? FnColors.ink : FnColors.line,
+                      foregroundColor:
+                          canExport ? FnColors.lime : FnColors.muted,
+                    ),
+                    icon: Icon(
+                      canExport
+                          ? Icons.table_chart_outlined
+                          : Icons.lock_outline,
+                      size: 18,
+                    ),
+                    label: const Text('Export Excel'),
+                    onPressed: canExport
+                        ? () => _exportFormat('excel')
+                        : () => showError(
+                            context,
+                            ApiException(
+                                'Excel export is available on the Standard plan and above.')),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: FnSpace.md),
               AsyncView<Json>(
                 value: report,
                 onRetry: () => ref.invalidate(reportProvider(_q)),
                 builder: (d) => ReportBody(data: d, currency: ws.currency),
               ),
+            ],
           ]),
     );
   }

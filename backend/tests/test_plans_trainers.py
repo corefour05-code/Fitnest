@@ -194,6 +194,53 @@ def test_permanent_gym_qr_and_smart_2h_attendance_session(client, db):
     assert first.check_out_at == t2
 
 
+def test_password_reset_permissions_and_detailed_reports(client):
+    owner, _ = register_gym(client, plan="standard", name="Peak Fitness")
+    staff_no, _ = _staff(client, owner, perms=["members.view"], name="Front Desk")
+    staff_yes, staff_yes_info = _staff(client, owner, perms=["members.view", "members.reset_password"], name="Manager")
+    plan = make_plan(owner, name="Gold Monthly", price="1500.00")
+    m = make_member(owner, plan_id=plan["id"], payment="1500.00", name="Arun Kumar")
+    mid = m["member"]["id"]
+
+    # Staff without permission cannot reset member password
+    assert staff_no.post(f"/members/{mid}/reset-password", {}).status_code == 403
+    # Staff cannot reset another staff member's password (owner-only)
+    assert staff_yes.post(f"/staff/{staff_yes_info['id']}/reset-password", {}).status_code == 403
+
+    # Permitted staff can reset member password -> old member token revoked, new password works
+    old_member = login(client, m["member"]["phone"], m["temporary_password"])
+    r_mem = staff_yes.post(f"/members/{mid}/reset-password", {"new_password": "NewMember1"})
+    assert r_mem.status_code == 200 and r_mem.json()["temporary_password"] == "NewMember1"
+    assert old_member.get("/auth/me").status_code == 401
+    assert login(client, m["member"]["phone"], "NewMember1").get("/auth/me").status_code == 200
+
+    # Owner can reset staff password (auto-generated)
+    r_st = owner.post(f"/staff/{staff_no.me['user']['id']}", {})  # ignored; use staff profile id
+    st_list = owner.get("/staff").json()
+    no_id = next(s["id"] for s in st_list if s["full_name"] == "Front Desk")
+    rs = owner.post(f"/staff/{no_id}/reset-password", {})
+    assert rs.status_code == 200 and len(rs.json()["temporary_password"]) >= 8
+    assert staff_no.get("/auth/me").status_code == 401
+    assert login(client, rs.json()["login"], rs.json()["temporary_password"]).get("/auth/me").status_code == 200
+
+    # Detailed collection & attendance report rows
+    owner.post("/attendance/check-in", {"member_id": mid})
+    day = owner.get("/attendance/day").json()
+    assert len(day) == 1 and "duration_minutes" in day[0] and day[0]["updated_at"] is not None
+
+    coll_rep = owner.get("/reports/collections", params={"preset": "month"}).json()
+    assert coll_rep["rows"][0]["member"] == "Arun Kumar"
+    assert coll_rep["rows"][0]["plan"] == "Gold Monthly"
+    assert coll_rep["rows"][0]["phone"] == m["member"]["phone"]
+    assert "date" in coll_rep["rows"][0] and "time" in coll_rep["rows"][0]
+
+    att_rep = owner.get("/reports/attendance", params={"preset": "month"}).json()
+    assert att_rep["rows"][0]["member"] == "Arun Kumar"
+    assert att_rep["rows"][0]["member_code"] == m["member"]["member_code"]
+    assert "in_time" in att_rep["rows"][0] and "out_time" in att_rep["rows"][0]
+    assert "duration_min" in att_rep["rows"][0] and att_rep["rows"][0]["status"] == "In gym"
+
+
 class _Fake:
     def __init__(self, fail=False):
         self.fail = fail

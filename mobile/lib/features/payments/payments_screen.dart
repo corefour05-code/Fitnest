@@ -8,6 +8,7 @@ import '../../core/network/api_client.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/utils/format.dart';
+import '../../core/utils/report_export.dart';
 import '../../core/utils/whatsapp.dart';
 import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
@@ -364,27 +365,76 @@ class _PaymentTile extends ConsumerWidget {
                     decoration: reversed ? TextDecoration.lineThrough : null)),
             if (!reversed && (p['member_phone'] as String?)?.isNotEmpty == true)
               IconButton(
-                tooltip: 'Send receipt on WhatsApp',
+                tooltip: 'Share receipt / WhatsApp',
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
                   ws.hasFeature('whatsapp_share')
-                      ? Icons.chat_outlined
+                      ? Icons.share_outlined
                       : Icons.lock_outline,
                   size: 18,
                   color: FnColors.success,
                 ),
-                onPressed: () => openWhatsApp(
-                  context,
-                  ws: ws,
-                  phone: p['member_phone'] as String,
-                  message: WhatsAppTemplates.receipt(
-                    gymName: ws.gymName,
-                    memberName: p['member_name'] as String,
-                    amount: money(p['amount'], currency: ws.currency),
-                    method: titleCase(p['method'] as String),
-                    receiptNo: '${p['receipt_no'] ?? '-'}',
-                  ),
-                ),
+                onPressed: () async {
+                  if (!ws.hasFeature('whatsapp_share')) {
+                    openWhatsApp(
+                        context, ws: ws, phone: '${p['member_phone']}', message: '');
+                    return;
+                  }
+                  final choice = await showModalBottomSheet<String>(
+                    context: context,
+                    builder: (c) => SafeArea(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.picture_as_pdf_outlined,
+                                color: FnColors.danger),
+                            title: const Text('Share Receipt PDF'),
+                            subtitle: const Text(
+                                'Send invoice PDF via WhatsApp, email, or print'),
+                            onTap: () => Navigator.pop(c, 'pdf'),
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.chat_outlined,
+                                color: FnColors.success),
+                            title: const Text('Send Text on WhatsApp'),
+                            subtitle:
+                                const Text('Opens chat with receipt summary'),
+                            onTap: () => Navigator.pop(c, 'wa'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                  if (!context.mounted) return;
+                  if (choice == 'pdf') {
+                    await sharePaymentReceiptPdf(
+                      gymName: ws.gymName,
+                      memberName: p['member_name'] as String,
+                      memberCode: p['member_code'] as String?,
+                      memberPhone: p['member_phone'] as String?,
+                      amount: '${p['amount']}',
+                      method: titleCase(p['method'] as String),
+                      receiptNo: '${p['receipt_no'] ?? '-'}',
+                      paidAtLabel: dateTimeLabel(p['paid_at']),
+                      reference: p['reference'] as String?,
+                      currency: ws.currency,
+                    );
+                  } else if (choice == 'wa') {
+                    await openWhatsApp(
+                      context,
+                      ws: ws,
+                      phone: p['member_phone'] as String,
+                      message: WhatsAppTemplates.receipt(
+                        gymName: ws.gymName,
+                        memberName: p['member_name'] as String,
+                        amount: money(p['amount'], currency: ws.currency),
+                        method: titleCase(p['method'] as String),
+                        receiptNo: '${p['receipt_no'] ?? '-'}',
+                      ),
+                    );
+                  }
+                },
               ),
             if (canAct)
               PopupMenuButton<String>(

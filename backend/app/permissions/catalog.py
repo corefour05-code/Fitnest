@@ -5,6 +5,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "members.view": ("Members", "View members and their profiles"),
     "members.create": ("Members", "Register new members"),
     "members.edit": ("Members", "Edit member details"),
+    "members.reset_password": ("Members", "Reset member app passwords"),
     "memberships.manage": ("Members", "Create renewals, freeze and cancel memberships"),
     "memberships.extend": ("Members", "Extend membership end dates"),
     "plans.manage": ("Members", "Create and edit membership plans"),

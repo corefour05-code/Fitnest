@@ -408,6 +408,18 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
                     padding: const EdgeInsets.only(top: FnSpace.sm),
                     child: Text(statusHelp, style: t.bodySmall),
                   ),
+                  const SizedBox(height: FnSpace.md),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.lock_reset_outlined, size: 18),
+                    label: const Text('Reset staff password'),
+                    onPressed: () => showResetPasswordDialog(
+                      context,
+                      ref,
+                      endpoint: '/staff/${s['id']}/reset-password',
+                      personName: '${s['full_name']}',
+                      loginHint: '${s['phone'] ?? s['email'] ?? ''}',
+                    ),
+                  ),
                   const SectionHeader('Permissions'),
                   Text(
                     'Turn on only the screens and actions this staff member is allowed to use in the app.',
@@ -462,6 +474,122 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
       ]),
     );
   }
+}
+
+/// Shared owner/staff dialog to set a new password or generate a one-time temporary password.
+/// Existing passwords are never readable (Argon2id hashed server-side).
+Future<void> showResetPasswordDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required String endpoint,
+  required String personName,
+  required String loginHint,
+}) async {
+  final pwCtrl = TextEditingController();
+  bool autoGen = true;
+  bool mustChange = true;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (d) => StatefulBuilder(
+      builder: (d, set) => AlertDialog(
+        title: Text('Reset password · $personName'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Current passwords are encrypted and cannot be viewed. Set a new password below — all active devices for this account will be signed out.',
+              style: TextStyle(fontSize: 12.5, color: FnColors.muted),
+            ),
+            const SizedBox(height: FnSpace.md),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: autoGen,
+              onChanged: (v) => set(() => autoGen = v),
+              title: const Text('Auto-generate password'),
+            ),
+            if (!autoGen) ...[
+              const SizedBox(height: FnSpace.xs),
+              TextField(
+                controller: pwCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'New password',
+                  helperText: 'Min 8 characters with letters and numbers',
+                ),
+              ),
+            ],
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              value: mustChange,
+              onChanged: (v) => set(() => mustChange = v),
+              title: const Text('Require change on next login'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('Reset password'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (confirmed != true || !context.mounted) {
+    pwCtrl.dispose();
+    return;
+  }
+  final body = <String, dynamic>{
+    'must_change_password': mustChange,
+    if (!autoGen && pwCtrl.text.trim().isNotEmpty)
+      'new_password': pwCtrl.text.trim(),
+  };
+  pwCtrl.dispose();
+  final res = await runAction(
+    context,
+    () => ref.read(apiProvider).post<Json>(endpoint, body: body),
+  );
+  if (res == null || !context.mounted) return;
+  final tempPw = '${res['temporary_password']}';
+  final login = '${res['login'] ?? loginHint}';
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (d) => AlertDialog(
+      title: const Text('Password updated'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+              'Share these login details with the user. This password is shown only once.'),
+          const SizedBox(height: FnSpace.md),
+          SelectableText(
+            'Login: $login\nPassword: $tempPw',
+            style: const TextStyle(
+                fontFamily: 'monospace', fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Clipboard.setData(
+              ClipboardData(text: 'Login: $login\nPassword: $tempPw')),
+          child: const Text('Copy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(d),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _LeaveTab extends ConsumerWidget {

@@ -3,21 +3,28 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.entitlements import require_feature
 from app.core.deps import TenantContext, get_tenant, require_owner, require_perm, require_roles
 from app.database.session import get_db
-from app.models import Payroll, StaffLeave, StaffProfile
+from app.models import GymUser, Payroll, StaffLeave, StaffProfile, User
 from app.permissions.catalog import PERMISSIONS
 from app.repositories.base import get_scoped, scoped
 from app.schemas.gym import (LeaveDecisionIn, LeaveIn, LeaveOut, PayrollIn, PayrollOut, PayrollPayIn, PermissionsIn,
                              StaffAttendanceIn, StaffAttendanceOut, StaffCreatedOut, StaffIn, StaffOut, StaffUpdate)
+from app.services import auth_service
 from app.services import staff_service as svc
 from app.services.common import gym_today
 
 router = APIRouter(prefix="/staff", tags=["staff"])
+
+
+class ResetUserPasswordIn(BaseModel):
+    new_password: str | None = Field(None, min_length=8, max_length=128)
+    must_change_password: bool = True
 
 
 @router.get("/permissions/catalog")
@@ -139,3 +146,17 @@ def update_staff(staff_id: uuid.UUID, body: StaffUpdate, ctx: TenantContext = De
 def set_permissions(staff_id: uuid.UUID, body: PermissionsIn, ctx: TenantContext = Depends(require_owner(write=True)),
                     db: Session = Depends(get_db)):
     return svc.staff_out(db, svc.set_permissions(db, ctx, staff_id, body.permissions), include_salary=True)
+
+
+@router.post("/{staff_id}/reset-password")
+def reset_staff_password(staff_id: uuid.UUID, body: ResetUserPasswordIn,
+                         ctx: TenantContext = Depends(require_owner(write=True)),
+                         db: Session = Depends(get_db)):
+    """Owner-only: reset a staff member's password (existing passwords are never viewable)."""
+    sp = get_scoped(db, StaffProfile, staff_id, ctx.gym_id, label="Staff member")
+    gu = db.get(GymUser, sp.gym_user_id)
+    user = db.get(User, gu.user_id)
+    return auth_service.admin_reset_user_password(
+        db, target_user=user, gym_id=ctx.gym_id, actor_user_id=ctx.user.id,
+        new_password=body.new_password, must_change=body.must_change_password,
+    )

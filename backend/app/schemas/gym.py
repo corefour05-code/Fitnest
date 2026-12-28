@@ -321,6 +321,8 @@ class AttendanceOut(ORM):
     member_code: str = ""
     check_in_at: datetime
     check_out_at: datetime | None
+    updated_at: datetime | None = None
+    duration_minutes: int | None = None
     source: str
     is_voided: bool
     correction_reason: str | None

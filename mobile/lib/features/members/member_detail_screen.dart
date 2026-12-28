@@ -13,6 +13,7 @@ import '../attendance/face_kiosk_screen.dart';
 import '../authentication/session.dart';
 import '../common/gym_providers.dart';
 import '../payments/record_payment_sheet.dart';
+import '../staff/staff_management_screen.dart' show showResetPasswordDialog;
 import 'members_list_screen.dart';
 
 final memberDetailProvider = FutureProvider.autoDispose.family<Json, String>(
@@ -37,13 +38,22 @@ class MemberDetailScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Member'),
         actions: [
-          if (ws.can('members.edit') && detail.hasValue)
+          if ((ws.can('members.edit') || ws.can('members.reset_password')) &&
+              detail.hasValue)
             PopupMenuButton<String>(
               onSelected: (v) async {
                 final m = detail.value!['member'] as Json;
                 if (v == 'edit') {
                   await context.push('/manage/members/$memberId/edit');
                   reload();
+                } else if (v == 'reset_password') {
+                  await showResetPasswordDialog(
+                    context,
+                    ref,
+                    endpoint: '/members/$memberId/reset-password',
+                    personName: '${m['full_name']}',
+                    loginHint: '${m['phone'] ?? m['email'] ?? ''}',
+                  );
                 } else {
                   final archive = v == 'archive';
                   final ok = !archive ||
@@ -63,13 +73,22 @@ class MemberDetailScreen extends ConsumerWidget {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'edit', child: Text('Edit details')),
-                if (detail.value!['member']['is_archived'] == true)
+                if (ws.can('members.edit'))
                   const PopupMenuItem(
-                      value: 'restore', child: Text('Restore member'))
-                else
+                      value: 'edit', child: Text('Edit details')),
+                if (ws.can('members.reset_password') &&
+                    detail.value!['member']['has_login'] == true)
                   const PopupMenuItem(
-                      value: 'archive', child: Text('Archive member')),
+                      value: 'reset_password',
+                      child: Text('Reset app password')),
+                if (ws.can('members.edit')) ...[
+                  if (detail.value!['member']['is_archived'] == true)
+                    const PopupMenuItem(
+                        value: 'restore', child: Text('Restore member'))
+                  else
+                    const PopupMenuItem(
+                        value: 'archive', child: Text('Archive member')),
+                ],
               ],
             ),
         ],

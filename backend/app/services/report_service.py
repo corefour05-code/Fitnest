@@ -219,6 +219,10 @@ def attendance_trend(db, ctx, start: date, end: date) -> list[dict]:
 def collection_report(db, ctx, start, end) -> dict:
     pays = _payments(db, ctx, start, end, with_member=True)
     refunds = _refunds(db, ctx, start, end)
+    tz = _tz(ctx.gym)
+    sub_ids = {p.subscription_id for p in pays if p.subscription_id}
+    plan_map = {s.id: s.plan_name for s in db.scalars(
+        select(MemberSubscription).where(MemberSubscription.id.in_(sub_ids)))} if sub_ids else {}
     by_method = defaultdict(lambda: ZERO)
     for p in pays:
         by_method[p.method] += p.amount
@@ -226,8 +230,19 @@ def collection_report(db, ctx, start, end) -> dict:
     ref = money(sum((r.amount for r in refunds), ZERO))
     rows = []
     for p in sorted(pays, key=lambda x: x.paid_at, reverse=True):
-        rows.append({"receipt_no": p.receipt_no, "paid_at": p.paid_at, "member": p.member.full_name,
-                     "method": p.method, "amount": p.amount, "reference": p.reference})
+        local_dt = p.paid_at.astimezone(tz)
+        rows.append({
+            "receipt_no": p.receipt_no or "",
+            "date": local_dt.date().isoformat(),
+            "time": local_dt.strftime("%I:%M %p").lstrip("0"),
+            "member_code": p.member.member_code,
+            "member": p.member.full_name,
+            "phone": p.member.phone,
+            "plan": plan_map.get(p.subscription_id, "General") if p.subscription_id else "General",
+            "method": p.method,
+            "amount": p.amount,
+            "reference": p.reference or "",
+        })
     return {"summary": {"gross_collections": gross, "refunds": ref, "net_collections": gross - ref,
                         "payments": len(pays)},
             "by_method": [{"method": k, "amount": money(v)} for k, v in sorted(by_method.items())],
@@ -287,17 +302,45 @@ def renewal_report(db, ctx, start, end) -> dict:
 
 
 def attendance_report(db, ctx, start, end) -> dict:
+    from app.services.attendance_service import auto_close_stale_visits
+    auto_close_stale_visits(db, ctx.gym_id)
     lo, hi = _bounds(ctx, start, end)
     tz = _tz(ctx.gym)
-    rows = list(db.execute(select(Attendance.check_in_at, Attendance.check_out_at, GymMember.full_name)
-                           .join(GymMember, GymMember.id == Attendance.member_id)
-                           .where(Attendance.gym_id == ctx.gym_id, Attendance.is_voided.is_(False),
-                                  Attendance.check_in_at >= lo, Attendance.check_in_at < hi)).all())
-    hours = Counter(r[0].astimezone(tz).hour for r in rows)
-    members = Counter(r[2] for r in rows)
-    durations = [(r[1] - r[0]).total_seconds() / 60 for r in rows if r[1]]
-    return {"summary": {"check_ins": len(rows), "unique_members": len(members),
+    recs = list(db.execute(
+        select(Attendance.check_in_at, Attendance.check_out_at, Attendance.updated_at, Attendance.source,
+               GymMember.member_code, GymMember.full_name, GymMember.phone)
+        .join(GymMember, GymMember.id == Attendance.member_id)
+        .where(Attendance.gym_id == ctx.gym_id, Attendance.is_voided.is_(False),
+               Attendance.check_in_at >= lo, Attendance.check_in_at < hi)
+        .order_by(Attendance.check_in_at.desc())
+    ).all())
+    hours = Counter(r[0].astimezone(tz).hour for r in recs)
+    members = Counter(r[5] for r in recs)
+    durations = []
+    detail_rows = []
+    for cin, cout, upd, src, code, name, phone in recs:
+        cin_l = cin.astimezone(tz)
+        end_ref = cout or upd or cin
+        end_l = end_ref.astimezone(tz)
+        mins = max(int((end_ref - cin).total_seconds() // 60), 0)
+        if cout or mins > 0:
+            durations.append(mins)
+        detail_rows.append({
+            "date": cin_l.date().isoformat(),
+            "member_code": code,
+            "member": name,
+            "phone": phone,
+            "in_time": cin_l.strftime("%I:%M %p").lstrip("0"),
+            "out_time": cout.astimezone(tz).strftime("%I:%M %p").lstrip("0") if cout else (
+                f"Active (last {end_l.strftime('%I:%M %p').lstrip('0')})" if mins > 0 else "Active"
+            ),
+            "duration_min": mins,
+            "source": src,
+            "status": "Closed" if cout else "In gym",
+        })
+    return {"summary": {"check_ins": len(recs), "unique_members": len(members),
                         "avg_visit_minutes": round(sum(durations) / len(durations)) if durations else None},
+            "rows": detail_rows,
             "daily": attendance_trend(db, ctx, start, end),
             "by_hour": [{"hour": h, "check_ins": hours.get(h, 0)} for h in range(24)],
             "top_members": [{"member": k, "visits": v} for k, v in members.most_common(10)]}

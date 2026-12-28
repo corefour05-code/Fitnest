@@ -38,8 +38,10 @@ class FaceCheckInIn(BaseModel):
 
 
 def att_out(a: Attendance) -> dict:
+    end_ref = a.check_out_at or a.updated_at or a.check_in_at
+    mins = max(int((end_ref - a.check_in_at).total_seconds() // 60), 0) if end_ref else 0
     return {**AttendanceOut.model_validate(a).model_dump(), "member_name": a.member.full_name,
-            "member_code": a.member.member_code}
+            "member_code": a.member.member_code, "updated_at": a.updated_at, "duration_minutes": mins}
 
 
 @router.get("/day", response_model=list[AttendanceOut])

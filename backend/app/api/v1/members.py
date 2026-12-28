@@ -3,18 +3,20 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import TenantContext, require_perm
 from app.core.entitlements import has_feature
-from app.core.errors import Forbidden
+from app.core.errors import AppError, Forbidden
 from app.database.session import get_db
-from app.models import Attendance, GymMember, MemberFaceTemplate, MemberSubscription, Payment
+from app.models import Attendance, GymMember, GymUser, MemberFaceTemplate, MemberSubscription, Payment, User
 from app.repositories.base import get_scoped, paginate, scoped
 from app.schemas.common import Page
 from app.schemas.gym import (AttendanceOut, ChangePlanIn, ExtendIn, MemberCreatedOut, MemberIn, MemberOut,
                              MemberUpdate, PaymentOut, ReasonIn, SubscriptionIn, SubscriptionOut)
+from app.services import auth_service
 from app.services import membership_service as ms
 from app.services.common import gym_today
 from app.services.payment_service import refunded_amounts
@@ -22,6 +24,11 @@ from app.services.trainer_service import current_pt_plan
 from app.services.workout_service import active_assignment, trainer_info
 
 router = APIRouter(prefix="/members", tags=["members"])
+
+
+class MemberPasswordResetIn(BaseModel):
+    new_password: str | None = Field(None, min_length=8, max_length=128)
+    must_change_password: bool = True
 
 
 def member_out(m: GymMember) -> dict:
@@ -127,6 +134,22 @@ def archive(member_id: uuid.UUID, ctx: TenantContext = Depends(require_perm("mem
 def restore(member_id: uuid.UUID, ctx: TenantContext = Depends(require_perm("members.edit", write=True)),
             db: Session = Depends(get_db)):
     return member_out(ms.set_archived(db, ctx, member_id, False))
+
+
+@router.post("/{member_id}/reset-password")
+def reset_member_password(member_id: uuid.UUID, body: MemberPasswordResetIn,
+                          ctx: TenantContext = Depends(require_perm("members.reset_password", write=True)),
+                          db: Session = Depends(get_db)):
+    """Owner or staff with `members.reset_password` permission resets a member's login password."""
+    m = get_scoped(db, GymMember, member_id, ctx.gym_id, label="Member")
+    if not m.gym_user_id:
+        raise AppError("This member does not have app login access enabled.", code="no_login")
+    gu = db.get(GymUser, m.gym_user_id)
+    user = db.get(User, gu.user_id)
+    return auth_service.admin_reset_user_password(
+        db, target_user=user, gym_id=ctx.gym_id, actor_user_id=ctx.user.id,
+        new_password=body.new_password, must_change=body.must_change_password,
+    )
 
 
 # ---------------------------------------------------------------- memberships
