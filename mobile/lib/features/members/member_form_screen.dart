@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/widgets.dart';
+import '../attendance/face_kiosk_screen.dart';
 import '../authentication/auth_layout.dart';
 import '../authentication/session.dart';
 import '../common/gym_providers.dart';
@@ -48,6 +49,7 @@ class _MemberFormScreenState extends ConsumerState<MemberFormScreen> {
   String? _trainerId;
   String _method = 'cash';
   bool _createLogin = true;
+  CapturedFace? _capturedFace;
   bool _busy = false;
   bool _loaded = false;
   String? _error;
@@ -136,6 +138,23 @@ class _MemberFormScreenState extends ConsumerState<MemberFormScreen> {
       });
       if (!mounted) return;
       final member = r['member'] as Json;
+      if (_capturedFace != null) {
+        try {
+          await api.post<Json>('/attendance/face/enroll', body: {
+            'member_id': member['id'],
+            'embedding': _capturedFace!.embedding,
+            'model_version': 'mlkit_geom_v1',
+            'sample_count': _capturedFace!.sampleCount,
+            'consent': _capturedFace!.consent,
+          });
+        } on ApiException catch (e) {
+          if (mounted) {
+            showError(context,
+                'Member saved, but face registration failed: ${e.message}. You can enroll from the member profile.');
+          }
+        }
+      }
+      if (!mounted) return;
       await _showCreated(r);
       if (mounted) context.pushReplacement('/manage/members/${member['id']}');
     } on ApiException catch (e) {
@@ -303,6 +322,58 @@ class _MemberFormScreenState extends ConsumerState<MemberFormScreen> {
                   'Creates a sign-in with a one-time temporary password',
                   style: t.bodySmall),
             ),
+            if (ws.can('attendance.face_enroll') &&
+                ws.hasFeature('face_attendance')) ...[
+              const SizedBox(height: FnSpace.xs),
+              Card(
+                color: _capturedFace != null
+                    ? FnColors.success.withValues(alpha: 0.08)
+                    : FnColors.paper,
+                child: ListTile(
+                  leading: Icon(
+                    _capturedFace != null
+                        ? Icons.verified_user_outlined
+                        : Icons.face_retouching_natural,
+                    color: _capturedFace != null
+                        ? FnColors.success
+                        : FnColors.ink,
+                  ),
+                  title: Text(_capturedFace != null
+                      ? 'Face captured (${_capturedFace!.sampleCount} angles)'
+                      : 'Register face now (optional)'),
+                  subtitle: Text(
+                    _capturedFace != null
+                        ? 'Will be saved automatically with this member.'
+                        : 'Capture 3 angles for Face Kiosk attendance, or add it later.',
+                    style: t.bodySmall,
+                  ),
+                  trailing: _capturedFace != null
+                      ? IconButton(
+                          tooltip: 'Remove captured face',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () =>
+                              setState(() => _capturedFace = null),
+                        )
+                      : const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    final label = _v('full_name') ?? 'New member';
+                    final res = await Navigator.push<CapturedFace>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FaceEnrollScreen(
+                          memberName: label,
+                          captureOnly: true,
+                        ),
+                      ),
+                    );
+                    if (res != null && mounted) {
+                      setState(() => _capturedFace = res);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(height: FnSpace.xs),
+            ],
             if (ws.can('memberships.manage')) ...[
               const SectionHeader('First membership (optional)'),
               ref.watch(activePlansProvider).when(

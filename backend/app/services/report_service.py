@@ -116,6 +116,8 @@ def recognized_revenue(db, ctx, start: date, end: date) -> Decimal:
 
 
 def dashboard(db: Session, ctx: TenantContext, start: date, end: date) -> dict:
+    from app.services.attendance_service import auto_close_stale_visits
+    auto_close_stale_visits(db, ctx.gym_id)
     today = gym_today(ctx.gym)
     base = select(func.count()).select_from(GymMember).where(GymMember.gym_id == ctx.gym_id,
                                                              GymMember.is_archived.is_(False))

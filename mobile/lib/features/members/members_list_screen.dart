@@ -10,6 +10,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/utils/format.dart';
 import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
+import '../owner/owner_shell.dart';
 
 typedef MemberQuery = ({String q, String? status});
 
@@ -62,6 +63,7 @@ class _MembersListScreenState extends ConsumerState<MembersListScreen> {
               onPressed: () async {
                 await context.push('/manage/members/new');
                 ref.invalidate(membersPageProvider);
+                ref.invalidate(ownerDashboardProvider);
               },
               backgroundColor: FnColors.lime,
               foregroundColor: FnColors.ink,

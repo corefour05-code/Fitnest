@@ -132,6 +132,68 @@ def test_qr_and_face_attendance_plan_gating_and_permissions(client):
     assert owner.get(f"/members/{mid}").json()["face_enrolled"] is False
 
 
+def test_permanent_gym_qr_and_smart_2h_attendance_session(client, db):
+    from datetime import datetime, timezone
+    from app.models import Attendance, GymMember
+    from app.services import attendance_service as att_svc
+    from app.core.deps import TenantContext
+    from app.models import Gym, GymUser, User
+
+    # Permanent gym QR (Standard+)
+    owner, reg = register_gym(client, plan="standard", name="Iron Club")
+    other_owner, _ = register_gym(client, plan="standard", name="Other Club")
+    qr1 = owner.get("/gym/attendance-qr")
+    qr2 = owner.get("/gym/attendance-qr")
+    assert qr1.status_code == 200 and qr1.json()["permanent"] is True
+    assert qr1.json()["token"] == qr2.json()["token"]  # permanent forever for this gym
+    other_qr = other_owner.get("/gym/attendance-qr").json()["token"]
+
+    plan = make_plan(owner, price="1000.00")
+    m = make_member(owner, plan_id=plan["id"], payment="1000.00", name="Morning Member")
+    member_actor = login(client, m["member"]["phone"], m["temporary_password"])
+
+    # Wrong gym QR rejected
+    assert member_actor.post("/me/member/qr-check-in", {"token": other_qr}).status_code == 400
+    # Own gym QR opens session
+    res = member_actor.post("/me/member/qr-check-in", {"token": qr1.json()["token"]})
+    assert res.status_code == 200 and res.json()["status"] == "checked_in"
+
+    # Smart 2-hour session lifecycle: 8:00 -> 8:10 -> 9:00 -> idle >2h auto-close at 9:00 -> 18:00 new session
+    import uuid
+    gid = uuid.UUID(reg["gym_id"])
+    mid = uuid.UUID(m["member"]["id"])
+    gym = db.get(Gym, gid)
+    gu = db.query(GymUser).filter_by(gym_id=gid, role="owner").first()
+    user = db.get(User, gu.user_id)
+    mem = db.get(GymMember, mid)
+    ctx = TenantContext(user=user, gym_user=gu, gym=gym, role="owner", features=frozenset(["face_attendance"]))
+    # Clear the QR test visit so timeline is exact
+    db.query(Attendance).filter_by(gym_id=gid, member_id=mid).delete()
+    db.commit()
+
+    t0 = datetime(2026, 12, 29, 2, 30, tzinfo=timezone.utc)   # 8:00 AM IST
+    t1 = datetime(2026, 12, 29, 2, 40, tzinfo=timezone.utc)   # 8:10 AM IST
+    t2 = datetime(2026, 12, 29, 3, 30, tzinfo=timezone.utc)   # 9:00 AM IST
+    t3 = datetime(2026, 12, 29, 12, 30, tzinfo=timezone.utc)  # 6:00 PM IST
+
+    r0 = att_svc.smart_session_check_in(db, ctx, mem, source="face", now=t0)
+    assert r0["status"] == "checked_in" and r0["minutes_in"] == 0
+
+    r1 = att_svc.smart_session_check_in(db, ctx, mem, source="face", now=t1)
+    assert r1["status"] == "session_updated" and r1["minutes_in"] == 10
+    assert r1["attendance_id"] == r0["attendance_id"]
+
+    r2 = att_svc.smart_session_check_in(db, ctx, mem, source="face", now=t2)
+    assert r2["status"] == "session_updated" and r2["minutes_in"] == 60
+    assert r2["attendance_id"] == r0["attendance_id"]
+
+    # Evening scan (>2 h after 9:00 AM): morning auto-closes at 9:00 AM and evening opens a fresh session
+    r3 = att_svc.smart_session_check_in(db, ctx, mem, source="face", now=t3)
+    assert r3["status"] == "checked_in" and r3["attendance_id"] != r0["attendance_id"]
+    first = db.get(Attendance, uuid.UUID(r0["attendance_id"]))
+    assert first.check_out_at == t2
+
+
 class _Fake:
     def __init__(self, fail=False):
         self.fail = fail

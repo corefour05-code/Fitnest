@@ -13,6 +13,7 @@ import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
 import '../common/member_picker.dart';
 import '../members/member_detail_screen.dart';
+import '../owner/owner_shell.dart';
 import 'record_payment_sheet.dart';
 
 /// Payment history filtered by method and a search (name, phone, member ID, receipt or reference).
@@ -68,6 +69,7 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
     if (ok == true) {
       ref.invalidate(paymentsProvider);
       ref.invalidate(outstandingProvider);
+      ref.invalidate(ownerDashboardProvider);
     }
   }
 
@@ -102,6 +104,7 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                   if (ok == true) {
                     ref.invalidate(paymentsProvider);
                     ref.invalidate(outstandingProvider);
+                    ref.invalidate(ownerDashboardProvider);
                   }
                 },
               )

@@ -65,3 +65,27 @@ def verify_qr_token(gym_id: uuid.UUID, token: str, *, now: float | None = None) 
     if not hmac.compare_digest(parts[3], expected):
         return None
     return member_id
+
+
+# ---------------------------------------------------------------- permanent gym wall QR
+def _gym_qr_sig(gym_id: uuid.UUID) -> str:
+    msg = f"FNG1:{gym_id}".encode("utf-8")
+    return hmac.new(_derive_key("gym-qr-v1"), msg, hashlib.sha256).hexdigest()[:24]
+
+
+def create_gym_qr_token(gym_id: uuid.UUID) -> str:
+    """Permanent, deterministic QR token for a gym's reception wall poster."""
+    return f"FNG1.{gym_id}.{_gym_qr_sig(gym_id)}"
+
+
+def verify_gym_qr_token(token: str) -> uuid.UUID | None:
+    parts = (token or "").strip().split(".")
+    if len(parts) != 3 or parts[0] != "FNG1":
+        return None
+    try:
+        gym_id = uuid.UUID(parts[1])
+    except ValueError:
+        return None
+    if not hmac.compare_digest(parts[2], _gym_qr_sig(gym_id)):
+        return None
+    return gym_id

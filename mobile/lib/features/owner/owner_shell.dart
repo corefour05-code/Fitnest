@@ -41,6 +41,22 @@ class _OwnerShellState extends ConsumerState<OwnerShell> {
   int _tab = 0;
   // Lazy-mount tabs so startup only fetches Overview; visited tabs stay alive for instant switching.
   final _visited = <int>{0};
+  final _lastRefresh = <int, DateTime>{};
+
+  void _refreshTabIfStale(int i) {
+    final now = DateTime.now();
+    final last = _lastRefresh[i];
+    if (last != null && now.difference(last).inSeconds < 8) return;
+    _lastRefresh[i] = now;
+    if (i == 0) {
+      ref.invalidate(ownerDashboardProvider);
+      ref.invalidate(expiringSoonProvider);
+    } else if (i == 1) {
+      ref.invalidate(membersPageProvider);
+    } else if (i == 2) {
+      ref.invalidate(attendanceDayProvider);
+    }
+  }
 
   Widget _buildTab(int i) {
     if (!_visited.contains(i)) return const SizedBox.shrink();
@@ -82,11 +98,16 @@ class _OwnerShellState extends ConsumerState<OwnerShell> {
         animationDuration: const Duration(milliseconds: 160),
         selectedIndex: _tab,
         onDestinationSelected: (i) {
-          if (_tab == i) return;
+          if (_tab == i) {
+            _refreshTabIfStale(i);
+            return;
+          }
+          final alreadyVisited = _visited.contains(i);
           setState(() {
             _visited.add(i);
             _tab = i;
           });
+          if (alreadyVisited) _refreshTabIfStale(i);
         },
         destinations: const [
           NavigationDestination(

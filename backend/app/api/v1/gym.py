@@ -4,7 +4,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
-from app.core.deps import TenantContext, get_tenant, require_owner
+from app.core.crypto import create_gym_qr_token
+from app.core.deps import TenantContext, get_tenant, require_owner, require_perm
+from app.core.entitlements import require_feature
 from app.database.session import get_db
 from app.integrations.storage.storage import upload
 from app.models import GymUser, MembershipPlan, StaffProfile
@@ -85,3 +87,15 @@ def team(ctx: TenantContext = Depends(get_tenant), db: Session = Depends(get_db)
     rows = db.scalars(select(GymUser).where(GymUser.gym_id == ctx.gym_id, GymUser.role.in_(("owner", "staff")),
                                             GymUser.status == "active").options(joinedload(GymUser.user)))
     return [{"gym_user_id": gu.id, "name": gu.user.full_name, "role": gu.role} for gu in rows]
+
+
+@router.get("/attendance-qr", dependencies=[Depends(require_feature("qr_attendance"))])
+def attendance_qr(ctx: TenantContext = Depends(require_perm("attendance.view"))):
+    """Permanent gym QR poster code for the owner/reception desk (never expires)."""
+    return {
+        "token": create_gym_qr_token(ctx.gym_id),
+        "gym_name": ctx.gym.name,
+        "gym_slug": ctx.gym.slug,
+        "city": ctx.gym.city,
+        "permanent": True,
+    }

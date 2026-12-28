@@ -1,10 +1,10 @@
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.crypto import decrypt_embedding, encrypt_embedding, verify_qr_token
+from app.core.crypto import decrypt_embedding, encrypt_embedding, verify_gym_qr_token, verify_qr_token
 from app.core.deps import TenantContext
 from app.core.errors import AppError, Conflict, Forbidden, NotFound
 from app.core.security import utcnow
@@ -12,6 +12,42 @@ from app.models import Attendance, GymMember, MemberFaceTemplate
 from app.repositories.base import get_scoped
 from app.services.common import audit, gym_day_bounds, gym_today
 from app.services.membership_service import refresh_member_status
+
+SESSION_IDLE_MINUTES = 120  # auto-close an open session after 2 hours with no scan
+FACE_DEBOUNCE_SECONDS = 60  # ignore repeated scans within 60 s to avoid write spam
+
+
+def _format_duration(minutes: int) -> str:
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes} min"
+    h, m = divmod(minutes, 60)
+    return f"{h} hr" if m == 0 else f"{h} hr {m} min"
+
+
+def auto_close_stale_visits(db: Session, gym_id: uuid.UUID, *, now: datetime | None = None) -> int:
+    """Closes open sessions whose last seen time (`updated_at`) is older than 2 hours.
+
+    Sets `check_out_at = updated_at` so e.g. scans at 8:00 and 9:00 with no scan after 11:00
+    record a clean 8:00–9:00 session (1 hr).
+    """
+    ts = now or utcnow()
+    cutoff = ts - timedelta(minutes=SESSION_IDLE_MINUTES)
+    res = db.execute(
+        update(Attendance)
+        .where(
+            Attendance.gym_id == gym_id,
+            Attendance.is_voided.is_(False),
+            Attendance.check_out_at.is_(None),
+            Attendance.updated_at < cutoff,
+        )
+        .values(check_out_at=Attendance.updated_at)
+        .execution_options(synchronize_session="fetch")
+    )
+    if res.rowcount:
+        db.commit()
+    return res.rowcount or 0
 
 
 def _open_visit(db: Session, gym_id, member_id) -> Attendance | None:
@@ -97,6 +133,7 @@ def correct(db: Session, ctx: TenantContext, attendance_id: uuid.UUID, data) -> 
 
 
 def list_for_day(db: Session, ctx: TenantContext, day: date | None, q: str | None = None) -> list[Attendance]:
+    auto_close_stale_visits(db, ctx.gym_id)
     day = day or gym_today(ctx.gym)
     start, end = gym_day_bounds(ctx.gym, day)
     stmt = (select(Attendance).join(GymMember, GymMember.id == Attendance.member_id)
@@ -195,43 +232,96 @@ def list_face_templates(db: Session, ctx: TenantContext) -> list[dict]:
     return out
 
 
-def face_check_in(db: Session, ctx: TenantContext, member_id: uuid.UUID, *, confidence: float) -> dict:
-    member = get_scoped(db, GymMember, member_id, ctx.gym_id, label="Member")
+def smart_session_check_in(db: Session, ctx: TenantContext, member: GymMember, *, source: str,
+                           confidence: float | None = None, now: datetime | None = None) -> dict:
+    """Session-aware check-in (for hands-free Face Kiosk and permanent Gym QR).
+
+    - First scan (e.g. 8:00 AM): opens a session (`check_in_at = 8:00`).
+    - Repeat scans within 2 h (e.g. 8:10, 9:00): keeps the SAME session open and updates `updated_at`
+      as last-seen time (10 min in, 1 hr in).
+    - After 2 h with no scan: `auto_close_stale_visits` closes `check_out_at = last_seen (9:00)`.
+    - Later scan (e.g. evening): opens a fresh session.
+    """
+    ts = now or utcnow()
     if member.is_archived:
         raise AppError("This member is archived", code="member_archived")
+    auto_close_stale_visits(db, ctx.gym_id, now=ts)
     today = gym_today(ctx.gym)
     refresh_member_status(db, member, today)
     days_left = max((member.membership_end_date - today).days + 1, 0) if (
         member.membership_status == "active" and member.membership_end_date and member.membership_end_date >= today
     ) else 0
-    info = {
+    info: dict = {
         "member_id": str(member.id),
         "member_name": member.full_name,
         "member_code": member.member_code,
         "membership_status": member.membership_status,
         "membership_end_date": member.membership_end_date.isoformat() if member.membership_end_date else None,
         "days_remaining": days_left,
-        "confidence": round(confidence, 4),
     }
+    if confidence is not None:
+        info["confidence"] = round(confidence, 4)
+
     allow = (ctx.gym.settings or {}).get("allow_checkin_without_active_membership", False)
     if member.membership_status != "active" and not allow:
-        return {"status": "membership_inactive", "message": f"Membership is {member.membership_status}. Renew at front desk.",
-                **info}
+        return {"status": "membership_inactive",
+                "message": f"Membership is {member.membership_status}. Renew at front desk.", **info}
+
     open_visit = _open_visit(db, ctx.gym_id, member.id)
-    now = utcnow()
     if open_visit:
-        start, _ = gym_day_bounds(ctx.gym, today)
-        if open_visit.check_in_at >= start:
-            # Cooldown: ignore repeat face scans gracefully so the kiosk shows green instead of an error.
-            return {"status": "already_checked_in", "attendance_id": str(open_visit.id),
-                    "check_in_at": open_visit.check_in_at.isoformat(),
-                    "message": "Already checked in today", **info}
-        open_visit.check_out_at = open_visit.check_in_at
-    a = Attendance(gym_id=ctx.gym_id, member_id=member.id, check_in_at=now, source="face",
-                   recorded_by=ctx.gym_user.id)
+        last_seen = open_visit.updated_at or open_visit.check_in_at
+        if (ts - last_seen).total_seconds() < FACE_DEBOUNCE_SECONDS:
+            mins = max(int((last_seen - open_visit.check_in_at).total_seconds() // 60), 0)
+            return {
+                "status": "already_checked_in",
+                "attendance_id": str(open_visit.id),
+                "check_in_at": open_visit.check_in_at.isoformat(),
+                "last_seen_at": last_seen.isoformat(),
+                "minutes_in": mins,
+                "message": f"Session active · {_format_duration(mins)} in" if mins > 0 else "Already checked in",
+                **info,
+            }
+        # Same session: bump last-seen (`updated_at`) without closing.
+        open_visit.updated_at = ts
+        mins = max(int((ts - open_visit.check_in_at).total_seconds() // 60), 0)
+        db.commit()
+        return {
+            "status": "session_updated",
+            "attendance_id": str(open_visit.id),
+            "check_in_at": open_visit.check_in_at.isoformat(),
+            "last_seen_at": ts.isoformat(),
+            "minutes_in": mins,
+            "message": f"Session updated · {_format_duration(mins)} in",
+            **info,
+        }
+
+    # New session
+    a = Attendance(gym_id=ctx.gym_id, member_id=member.id, check_in_at=ts, updated_at=ts,
+                   created_at=ts, source=source, recorded_by=ctx.gym_user.id)
     db.add(a)
     db.flush()
     db.commit()
-    return {"status": "checked_in", "attendance_id": str(a.id),
-            "check_in_at": a.check_in_at.isoformat(),
-            "message": f"Welcome, {member.full_name}!", **info}
+    return {
+        "status": "checked_in",
+        "attendance_id": str(a.id),
+        "check_in_at": a.check_in_at.isoformat(),
+        "last_seen_at": ts.isoformat(),
+        "minutes_in": 0,
+        "message": f"Welcome, {member.full_name}!",
+        **info,
+    }
+
+
+def member_gym_qr_check_in(db: Session, ctx: TenantContext, member: GymMember, token: str) -> dict:
+    gym_id = verify_gym_qr_token(token)
+    if not gym_id:
+        raise AppError("Invalid gym QR code. Scan the official Fitnest poster at reception.",
+                       code="invalid_qr")
+    if gym_id != ctx.gym_id:
+        raise AppError("This QR code belongs to a different gym.", code="wrong_gym")
+    return smart_session_check_in(db, ctx, member, source="qr")
+
+
+def face_check_in(db: Session, ctx: TenantContext, member_id: uuid.UUID, *, confidence: float) -> dict:
+    member = get_scoped(db, GymMember, member_id, ctx.gym_id, label="Member")
+    return smart_session_check_in(db, ctx, member, source="face", confidence=confidence)

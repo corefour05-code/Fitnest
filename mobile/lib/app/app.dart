@@ -6,8 +6,12 @@ import '../core/config/env.dart';
 import '../core/providers.dart';
 import '../core/routing/router.dart';
 import '../core/theme/app_theme.dart';
+import '../features/attendance/attendance_screen.dart';
 import '../features/authentication/session.dart';
 import '../features/common/gym_providers.dart';
+import '../features/member/member_shell.dart';
+import '../features/owner/owner_shell.dart';
+import '../features/staff/staff_shell.dart';
 
 /// Lets non-widget code (push handlers) show a banner.
 final rootMessengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -52,10 +56,23 @@ class _FitnestAppState extends ConsumerState<FitnestApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Coming back to the app: pick up announcements and notifications that arrived meanwhile.
+    // Coming back to the app: silently refresh live workspace data so numbers stay concurrent.
     if (state == AppLifecycleState.resumed &&
         ref.read(sessionProvider).status == AuthStatus.signedIn) {
+      final role = ref.read(workspaceProvider)?.role;
       ref.invalidate(unreadCountProvider);
+      if (role == 'owner') {
+        ref.invalidate(ownerDashboardProvider);
+        ref.invalidate(expiringSoonProvider);
+        ref.invalidate(attendanceDayProvider);
+      } else if (role == 'staff') {
+        ref.invalidate(staffMeProvider);
+        ref.invalidate(staffClockProvider);
+        ref.invalidate(attendanceDayProvider);
+      } else if (role == 'member') {
+        ref.invalidate(memberHomeProvider);
+        ref.invalidate(memberAttendanceProvider);
+      }
     }
   }
 

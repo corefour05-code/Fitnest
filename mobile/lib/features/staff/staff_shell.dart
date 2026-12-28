@@ -34,6 +34,18 @@ class StaffShell extends ConsumerStatefulWidget {
 class _StaffShellState extends ConsumerState<StaffShell> {
   int _tab = 0;
   final _visited = <int>{0};
+  final _lastRefresh = <int, DateTime>{};
+
+  void _refreshTabIfStale(int i) {
+    final now = DateTime.now();
+    final last = _lastRefresh[i];
+    if (last != null && now.difference(last).inSeconds < 8) return;
+    _lastRefresh[i] = now;
+    ref.invalidate(staffMeProvider);
+    ref.invalidate(staffClockProvider);
+    ref.invalidate(attendanceDayProvider);
+    ref.invalidate(membersPageProvider);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -108,11 +120,16 @@ class _StaffShellState extends ConsumerState<StaffShell> {
               animationDuration: const Duration(milliseconds: 160),
               selectedIndex: index,
               onDestinationSelected: (i) {
-                if (index == i) return;
+                if (index == i) {
+                  _refreshTabIfStale(i);
+                  return;
+                }
+                final alreadyVisited = _visited.contains(i);
                 setState(() {
                   _visited.add(i);
                   _tab = i;
                 });
+                if (alreadyVisited) _refreshTabIfStale(i);
               },
               destinations: [for (final t in tabs) t.$1],
             ),

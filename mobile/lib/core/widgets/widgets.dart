@@ -32,6 +32,7 @@ class AsyncView<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return value.when(
       skipLoadingOnRefresh: true,
+      skipLoadingOnReload: true,
       loading: () => const LoadingState(),
       error: (e, _) => ErrorState(error: e, onRetry: onRetry),
       data: (d) => (isEmpty?.call(d) ?? false)

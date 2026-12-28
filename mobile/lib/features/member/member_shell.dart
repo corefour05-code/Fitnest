@@ -56,6 +56,27 @@ class MemberShell extends ConsumerStatefulWidget {
 class _MemberShellState extends ConsumerState<MemberShell> {
   int _tab = 0;
   final _visited = <int>{0};
+  final _lastRefresh = <int, DateTime>{};
+
+  void _refreshTabIfStale(int i, String key) {
+    final now = DateTime.now();
+    final last = _lastRefresh[i];
+    if (last != null && now.difference(last).inSeconds < 8) return;
+    _lastRefresh[i] = now;
+    switch (key) {
+      case 'home':
+        ref.invalidate(memberHomeProvider);
+      case 'plan':
+        ref.invalidate(memberMembershipsProvider);
+      case 'visits':
+        ref.invalidate(memberAttendanceProvider);
+      case 'workout':
+        ref.invalidate(memberWorkoutProvider);
+        ref.invalidate(memberPtSessionsProvider);
+      case 'payments':
+        ref.invalidate(memberPaymentsProvider);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,11 +152,16 @@ class _MemberShellState extends ConsumerState<MemberShell> {
         animationDuration: const Duration(milliseconds: 160),
         selectedIndex: index,
         onDestinationSelected: (i) {
-          if (index == i) return;
+          if (index == i) {
+            _refreshTabIfStale(i, tabs[i].$1);
+            return;
+          }
+          final alreadyVisited = _visited.contains(i);
           setState(() {
             _visited.add(i);
             _tab = i;
           });
+          if (alreadyVisited) _refreshTabIfStale(i, tabs[i].$1);
         },
         destinations: [for (final x in tabs) x.$2],
       ),
@@ -240,22 +266,36 @@ class MemberHome extends ConsumerWidget {
                 if (ref.watch(workspaceProvider)?.hasFeature('qr_attendance') ??
                     false) ...[
                   const SizedBox(height: FnSpace.md),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: FnColors.lime,
-                        foregroundColor: FnColors.ink,
-                      ),
-                      icon: const Icon(Icons.qr_code_2),
-                      label: const Text('Show QR check-in card'),
-                      onPressed: () => showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        builder: (_) => const MemberQrSheet(),
+                  Row(children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: FnColors.lime,
+                          foregroundColor: FnColors.ink,
+                        ),
+                        icon: const Icon(Icons.qr_code_scanner, size: 18),
+                        label: const Text('Scan Gym QR'),
+                        onPressed: () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const MemberScanGymQrScreen(),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: FnSpace.sm),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.qr_code_2, size: 18),
+                        label: const Text('My QR card'),
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          builder: (_) => const MemberQrSheet(),
+                        ),
+                      ),
+                    ),
+                  ]),
                 ],
                 if (pending > 0) ...[
                   const SizedBox(height: FnSpace.md),

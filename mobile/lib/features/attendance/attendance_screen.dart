@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +13,8 @@ import '../../core/widgets/widgets.dart';
 import '../authentication/session.dart';
 import '../common/member_picker.dart';
 import '../members/member_detail_screen.dart';
+import '../owner/owner_shell.dart';
+import 'qr_attendance_screen.dart';
 
 final attendanceDayProvider = FutureProvider.autoDispose
     .family<List<Json>, String>((ref, day) async => (await ref
@@ -30,10 +34,32 @@ class AttendanceScreen extends ConsumerStatefulWidget {
 
 class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   DateTime _day = DateTime.now();
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep live check-ins (from Face Kiosk or member QR on another phone) fresh automatically.
+    _poll = Timer.periodic(const Duration(seconds: 25), (_) {
+      if (!mounted) return;
+      if (isoDate(DateTime.now()) == _key) {
+        ref.invalidate(attendanceDayProvider(_key));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   String get _key => isoDate(_day);
 
-  void _reload() => ref.invalidate(attendanceDayProvider(_key));
+  void _reload() {
+    ref.invalidate(attendanceDayProvider(_key));
+    ref.invalidate(ownerDashboardProvider);
+  }
 
   Future<void> _checkIn() async {
     final m = await pickMember(context, title: 'Check in member');
@@ -111,74 +137,97 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         ]),
       ),
       if (ws.writeAllowed &&
-          (ws.can('attendance.record') || ws.can('attendance.face_kiosk')))
+          (ws.can('attendance.view') ||
+              ws.can('attendance.record') ||
+              ws.can('attendance.face_kiosk')))
         Padding(
           padding: const EdgeInsets.fromLTRB(
               FnSpace.lg, 0, FnSpace.lg, FnSpace.xs),
-          child: Row(children: [
-            if (ws.can('attendance.record'))
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: Icon(
-                    ws.hasFeature('qr_attendance')
-                        ? Icons.qr_code_scanner
-                        : Icons.lock_outline,
-                    size: 18,
-                  ),
-                  label: const Text('Scan QR'),
-                  onPressed: () {
-                    if (!ws.hasFeature('qr_attendance')) {
-                      showModalBottomSheet<void>(
-                        context: context,
-                        builder: (_) => const SizedBox(
-                          height: 360,
-                          child: LockedFeature(
-                              title: 'QR code check-in',
-                              planNeeded: 'Standard'),
-                        ),
-                      );
-                      return;
-                    }
-                    context.push('/attendance/qr-scan');
-                  },
+          child: Wrap(spacing: FnSpace.sm, runSpacing: FnSpace.xs, children: [
+            if (ws.can('attendance.view'))
+              OutlinedButton.icon(
+                icon: Icon(
+                  ws.hasFeature('qr_attendance')
+                      ? Icons.qr_code_2
+                      : Icons.lock_outline,
+                  size: 18,
                 ),
+                label: const Text('Gym QR'),
+                onPressed: () {
+                  if (!ws.hasFeature('qr_attendance')) {
+                    showModalBottomSheet<void>(
+                      context: context,
+                      builder: (_) => const SizedBox(
+                        height: 360,
+                        child: LockedFeature(
+                            title: 'Permanent Gym QR', planNeeded: 'Standard'),
+                      ),
+                    );
+                    return;
+                  }
+                  showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    builder: (_) => const GymQrPosterSheet(),
+                  );
+                },
               ),
-            if (ws.can('attendance.record') && ws.can('attendance.face_kiosk'))
-              const SizedBox(width: FnSpace.sm),
-            if (ws.can('attendance.face_kiosk'))
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: ws.hasFeature('face_attendance')
-                        ? FnColors.ink
-                        : FnColors.line,
-                    foregroundColor: ws.hasFeature('face_attendance')
-                        ? FnColors.lime
-                        : FnColors.muted,
-                  ),
-                  icon: Icon(
-                    ws.hasFeature('face_attendance')
-                        ? Icons.face_retouching_natural
-                        : Icons.lock_outline,
-                    size: 18,
-                  ),
-                  label: const Text('Face Kiosk'),
-                  onPressed: () {
-                    if (!ws.hasFeature('face_attendance')) {
-                      showModalBottomSheet<void>(
-                        context: context,
-                        builder: (_) => const SizedBox(
-                          height: 360,
-                          child: LockedFeature(
-                              title: 'Face recognition kiosk',
-                              planNeeded: 'Premium'),
-                        ),
-                      );
-                      return;
-                    }
-                    context.push('/attendance/face-kiosk');
-                  },
+            if (ws.can('attendance.record'))
+              OutlinedButton.icon(
+                icon: Icon(
+                  ws.hasFeature('qr_attendance')
+                      ? Icons.qr_code_scanner
+                      : Icons.lock_outline,
+                  size: 18,
                 ),
+                label: const Text('Scan QR'),
+                onPressed: () {
+                  if (!ws.hasFeature('qr_attendance')) {
+                    showModalBottomSheet<void>(
+                      context: context,
+                      builder: (_) => const SizedBox(
+                        height: 360,
+                        child: LockedFeature(
+                            title: 'QR code check-in', planNeeded: 'Standard'),
+                      ),
+                    );
+                    return;
+                  }
+                  context.push('/attendance/qr-scan');
+                },
+              ),
+            if (ws.can('attendance.face_kiosk'))
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ws.hasFeature('face_attendance')
+                      ? FnColors.ink
+                      : FnColors.line,
+                  foregroundColor: ws.hasFeature('face_attendance')
+                      ? FnColors.lime
+                      : FnColors.muted,
+                ),
+                icon: Icon(
+                  ws.hasFeature('face_attendance')
+                      ? Icons.face_retouching_natural
+                      : Icons.lock_outline,
+                  size: 18,
+                ),
+                label: const Text('Face Kiosk'),
+                onPressed: () {
+                  if (!ws.hasFeature('face_attendance')) {
+                    showModalBottomSheet<void>(
+                      context: context,
+                      builder: (_) => const SizedBox(
+                        height: 360,
+                        child: LockedFeature(
+                            title: 'Face recognition kiosk',
+                            planNeeded: 'Premium'),
+                      ),
+                    );
+                    return;
+                  }
+                  context.push('/attendance/face-kiosk');
+                },
               ),
           ]),
         ),

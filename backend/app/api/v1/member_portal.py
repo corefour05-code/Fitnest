@@ -4,6 +4,7 @@ import uuid
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,7 @@ from app.core.errors import AppError, NotFound
 from app.database.session import get_db
 from app.models import Announcement, Attendance, GymMember, MemberSubscription, Notification, Payment, PtSession
 from app.schemas.gym import AttendanceOut, OnlinePaymentIn, PaymentOut, PtFeedbackIn, WorkoutPlanOut
+from app.services import attendance_service as att_svc
 from app.services import membership_service as ms
 from app.services.common import gym_day_bounds, gym_today
 from app.services.payment_service import create_online_order, refunded_amounts
@@ -21,6 +23,10 @@ from app.services.trainer_service import pt_session_out, pt_sessions_out
 from app.services.workout_service import active_assignment, trainer_info
 
 router = APIRouter(prefix="/me/member", tags=["member portal"])
+
+
+class MemberQrScanIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
 
 
 def _me(db: Session, ctx: TenantContext) -> GymMember:
@@ -87,6 +93,7 @@ def memberships(ctx: TenantContext = Depends(require_member()), db: Session = De
 
 @router.get("/attendance", response_model=list[AttendanceOut])
 def attendance(ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
+    att_svc.auto_close_stale_visits(db, ctx.gym_id)
     m = _me(db, ctx)
     rows = db.scalars(select(Attendance).where(Attendance.member_id == m.id, Attendance.is_voided.is_(False))
                       .order_by(Attendance.check_in_at.desc()).limit(120))
@@ -118,6 +125,12 @@ def my_qr(ctx: TenantContext = Depends(require_member()), db: Session = Depends(
         "membership_status": m.membership_status,
         "membership_end_date": m.membership_end_date,
     }
+
+
+@router.post("/qr-check-in", dependencies=[Depends(require_feature("qr_attendance"))])
+def scan_gym_qr(body: MemberQrScanIn, ctx: TenantContext = Depends(require_member()), db: Session = Depends(get_db)):
+    """Member scans the gym's permanent wall QR poster to check in or extend their current session."""
+    return att_svc.member_gym_qr_check_in(db, ctx, _me(db, ctx), body.token)
 
 
 @router.post("/payments/online")

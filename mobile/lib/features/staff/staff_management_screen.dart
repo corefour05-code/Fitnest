@@ -271,7 +271,7 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
       );
 }
 
-/// Owner view of one staff member: status and fine-grained permissions.
+/// Owner view of one staff member: edit details, status, and fine-grained permissions.
 class _StaffDetail extends ConsumerStatefulWidget {
   const _StaffDetail({required this.staff});
 
@@ -282,20 +282,46 @@ class _StaffDetail extends ConsumerStatefulWidget {
 }
 
 class _StaffDetailState extends ConsumerState<_StaffDetail> {
+  final _form = GlobalKey<FormState>();
+  late final _name =
+      TextEditingController(text: '${widget.staff['full_name'] ?? ''}');
+  late final _title =
+      TextEditingController(text: '${widget.staff['job_title'] ?? ''}');
+  late final _salary =
+      TextEditingController(text: '${widget.staff['monthly_salary'] ?? '0'}');
+  late final _address =
+      TextEditingController(text: '${widget.staff['address'] ?? ''}');
+  late final _emergency =
+      TextEditingController(text: '${widget.staff['emergency_contact'] ?? ''}');
   late final Set<String> _perms =
       Set<String>.from(widget.staff['permissions'] as List);
   late String _status = widget.staff['employment_status'] as String;
   bool _busy = false;
 
+  @override
+  void dispose() {
+    for (final c in [_name, _title, _salary, _address, _emergency]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
   Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
     setState(() => _busy = true);
     final api = ref.read(apiProvider);
     final id = widget.staff['id'];
     final ok = await runAction(context, () async {
-      if (_status != widget.staff['employment_status']) {
-        await api
-            .patch<Json>('/staff/$id', body: {'employment_status': _status});
-      }
+      final patch = <String, dynamic>{
+        'full_name': _name.text.trim(),
+        'job_title': _title.text.trim(),
+        'monthly_salary': _salary.text.trim(),
+        'address': _address.text.trim().isEmpty ? null : _address.text.trim(),
+        'emergency_contact':
+            _emergency.text.trim().isEmpty ? null : _emergency.text.trim(),
+        'employment_status': _status,
+      };
+      await api.patch<Json>('/staff/$id', body: patch);
       await api.put<Json>('/staff/$id/permissions',
           body: {'permissions': _perms.toList()});
       return true;
@@ -310,36 +336,84 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
     final catalog = ref.watch(permissionCatalogProvider);
     final t = Theme.of(context).textTheme;
     final s = widget.staff;
+    final statusHelp = switch (_status) {
+      'on_leave' =>
+        'Temporarily away (vacation / sick leave). Still keeps their app access and history.',
+      'exited' =>
+        'No longer works at your gym. App access is removed immediately; past records and payroll are kept.',
+      _ =>
+        'Currently working at your gym with the permissions enabled below.',
+    };
     return FractionallySizedBox(
-      heightFactor: 0.9,
+      heightFactor: 0.92,
       child: Column(children: [
         Expanded(
-          child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: FnSpace.xl),
-              children: [
-                Text(s['full_name'] as String, style: t.titleLarge),
-                Text('${s['job_title']} · ${s['phone'] ?? ''}',
-                    style: t.bodySmall),
-                const SizedBox(height: FnSpace.lg),
-                SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 'active', label: Text('Active')),
-                    ButtonSegment(value: 'on_leave', label: Text('On leave')),
-                    ButtonSegment(value: 'exited', label: Text('Exited')),
-                  ],
-                  selected: {_status},
-                  onSelectionChanged: (v) => setState(() => _status = v.first),
-                ),
-                if (_status == 'exited')
+          child: Form(
+            key: _form,
+            child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: FnSpace.xl),
+                children: [
+                  Text(s['full_name'] as String, style: t.titleLarge),
+                  Text('${s['phone'] ?? ''}${s['email'] != null ? ' · ${s['email']}' : ''}',
+                      style: t.bodySmall),
+                  const SectionHeader('Staff details'),
+                  TextFormField(
+                    controller: _name,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Full name'),
+                    validator: (v) => Validators.required(v, 'Name'),
+                  ),
+                  const SizedBox(height: FnSpace.sm),
+                  TextFormField(
+                    controller: _title,
+                    decoration: const InputDecoration(labelText: 'Job title'),
+                    validator: (v) =>
+                        (v ?? '').trim().length < 2 ? 'Required' : null,
+                  ),
+                  const SizedBox(height: FnSpace.sm),
+                  TextFormField(
+                    controller: _salary,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration:
+                        const InputDecoration(labelText: 'Monthly salary'),
+                    validator: (v) => Validators.amount(v, allowZero: true),
+                  ),
+                  const SizedBox(height: FnSpace.sm),
+                  TextFormField(
+                    controller: _address,
+                    decoration:
+                        const InputDecoration(labelText: 'Address (optional)'),
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: FnSpace.sm),
+                  TextFormField(
+                    controller: _emergency,
+                    decoration: const InputDecoration(
+                        labelText: 'Emergency contact (optional)'),
+                  ),
+                  const SectionHeader('Employment status'),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'active', label: Text('Active')),
+                      ButtonSegment(value: 'on_leave', label: Text('On leave')),
+                      ButtonSegment(value: 'exited', label: Text('Exited')),
+                    ],
+                    selected: {_status},
+                    onSelectionChanged: (v) =>
+                        setState(() => _status = v.first),
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(top: FnSpace.sm),
-                    child: Text(
-                        'Exited staff lose app access immediately. Their history is kept.',
-                        style: t.bodySmall),
+                    child: Text(statusHelp, style: t.bodySmall),
                   ),
-                const SectionHeader('Permissions'),
-                AsyncView<List<Json>>(
+                  const SectionHeader('Permissions'),
+                  Text(
+                    'Turn on only the screens and actions this staff member is allowed to use in the app.',
+                    style: t.bodySmall,
+                  ),
+                  AsyncView<List<Json>>(
                   value: catalog,
                   onRetry: () => ref.invalidate(permissionCatalogProvider),
                   builder: (list) {
@@ -374,6 +448,7 @@ class _StaffDetailState extends ConsumerState<_StaffDetail> {
                   },
                 ),
               ]),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.all(FnSpace.lg),

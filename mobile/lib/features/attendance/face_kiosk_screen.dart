@@ -12,7 +12,36 @@ import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/widgets/widgets.dart';
+import '../owner/owner_shell.dart';
 import 'attendance_screen.dart';
+
+/// Displays [CameraPreview] with natural aspect ratio (cropped to cover) so the image is never stretched or squished.
+class _ProperCameraPreview extends StatelessWidget {
+  const _ProperCameraPreview(this.controller);
+
+  final CameraController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final previewSize = controller.value.previewSize;
+    if (previewSize == null) {
+      return CameraPreview(controller);
+    }
+    // Android CameraX reports previewSize in landscape (width > height); swap for portrait UI.
+    return ClipRect(
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          child: SizedBox(
+            width: previewSize.height,
+            height: previewSize.width,
+            child: CameraPreview(controller),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Builds a normalized 192-float geometric face signature from ML Kit landmarks & head angles.
 ///
@@ -38,7 +67,6 @@ List<double> extractFaceEmbedding(Face face) {
     face.landmarks[FaceLandmarkType.rightEar]?.position,
   ];
 
-  // Pairwise normalized distances + relative coordinates (translation & scale invariant).
   final raw = <double>[];
   final normPts = points
       .map((p) => p == null ? null : ((p.x - cx) / w, (p.y - cy) / h))
@@ -61,12 +89,10 @@ List<double> extractFaceEmbedding(Face face) {
       }
     }
   }
-  // Pad / project deterministically to 192 floats and L2-normalize.
   final vec = List<double>.filled(192, 0.0);
   for (var i = 0; i < raw.length && i < 192; i++) {
     vec[i] = raw[i];
   }
-  // Fill remaining slots with symmetric ratios so the vector is well-conditioned.
   for (var i = raw.length; i < 192; i++) {
     final a = raw[i % raw.length];
     final b = raw[(i * 7 + 3) % raw.length];
@@ -113,16 +139,31 @@ double cosineSimilarity(List<double> a, List<double> b) {
   return denom < 1e-8 ? 0.0 : dot / denom;
 }
 
+/// Result returned by [FaceEnrollScreen] when opened in `captureOnly` mode (e.g. during member registration).
+class CapturedFace {
+  const CapturedFace({
+    required this.embedding,
+    required this.sampleCount,
+    required this.consent,
+  });
+
+  final List<double> embedding;
+  final int sampleCount;
+  final bool consent;
+}
+
 /// Enroll or update a member's face template (3 captures + explicit DPDP biometric consent).
 class FaceEnrollScreen extends ConsumerStatefulWidget {
   const FaceEnrollScreen({
     super.key,
-    required this.memberId,
+    this.memberId,
     required this.memberName,
+    this.captureOnly = false,
   });
 
-  final String memberId;
+  final String? memberId;
   final String memberName;
+  final bool captureOnly;
 
   @override
   ConsumerState<FaceEnrollScreen> createState() => _FaceEnrollScreenState();
@@ -156,8 +197,8 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
         (c) => c.lensDirection == CameraLensDirection.front,
         orElse: () => cams.first,
       );
-      final ctrl = CameraController(front, ResolutionPreset.medium,
-          enableAudio: false, imageFormatGroup: ImageFormatGroup.nv21);
+      final ctrl =
+          CameraController(front, ResolutionPreset.medium, enableAudio: false);
       await ctrl.initialize();
       if (!mounted) {
         ctrl.dispose();
@@ -187,20 +228,22 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
     });
     try {
       final shot = await _cam!.takePicture();
-      final faces = await _detector.processImage(InputImage.fromFilePath(shot.path));
+      final faces =
+          await _detector.processImage(InputImage.fromFilePath(shot.path));
       try {
         await File(shot.path).delete();
       } catch (_) {}
       if (faces.isEmpty) {
-        setState(() => _hint = 'No face found. Move closer with good lighting.');
+        setState(
+            () => _hint = 'No face found. Move closer with good lighting.');
         return;
       }
       if (faces.length > 1) {
-        setState(() => _hint = 'Multiple faces detected. Keep only one person in frame.');
+        setState(() =>
+            _hint = 'Multiple faces detected. Keep only one person in frame.');
         return;
       }
-      final f = faces.first;
-      final emb = extractFaceEmbedding(f);
+      final emb = extractFaceEmbedding(faces.first);
       _samples.add(emb);
       if (_samples.length < 3) {
         final next = _samples.length == 1
@@ -208,7 +251,8 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
             : 'Turn slightly right and tap Capture (2/3).';
         setState(() => _hint = next);
       } else {
-        setState(() => _hint = 'All 3 angles captured. Confirm consent and tap Save.');
+        setState(
+            () => _hint = 'All 3 angles captured. Confirm consent and tap Save.');
       }
     } catch (e) {
       setState(() => _hint = 'Capture failed: $e');
@@ -220,6 +264,17 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
   Future<void> _save() async {
     if (!_consent || _samples.isEmpty) return;
     final avg = averageEmbeddings(_samples);
+    if (widget.captureOnly || widget.memberId == null) {
+      Navigator.pop(
+        context,
+        CapturedFace(
+          embedding: avg,
+          sampleCount: _samples.length,
+          consent: true,
+        ),
+      );
+      return;
+    }
     await runAction(
       context,
       () => ref.read(apiProvider).post<Json>('/attendance/face/enroll', body: {
@@ -245,7 +300,7 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
                 ? Stack(
                     fit: StackFit.expand,
                     children: [
-                      CameraPreview(_cam!),
+                      _ProperCameraPreview(_cam!),
                       Center(
                         child: Container(
                           width: 220,
@@ -318,7 +373,8 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
                       OutlinedButton(
                         onPressed: () => setState(() {
                           _samples.clear();
-                          _hint = 'Cleared. Look straight and tap Capture (0/3).';
+                          _hint =
+                              'Cleared. Look straight and tap Capture (0/3).';
                         }),
                         child: const Text('Reset'),
                       ),
@@ -334,7 +390,10 @@ class _FaceEnrollScreenState extends ConsumerState<FaceEnrollScreen> {
   }
 }
 
-/// Full-screen mobile attendance kiosk for Premium gyms (owner or staff with `attendance.face_kiosk`).
+/// Full-screen hands-free mobile attendance kiosk for Premium gyms.
+///
+/// Automatically detects & matches faces continuously with no button press required.
+/// Sessions stay open across scans and auto-close after 2 hours of inactivity at the last-seen time.
 class FaceKioskScreen extends ConsumerStatefulWidget {
   const FaceKioskScreen({super.key});
 
@@ -358,8 +417,10 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
   bool _ready = false;
   bool _scanning = false;
   bool _paused = false;
+  bool _autoEnabled = true;
   String? _error;
   Json? _result;
+  Timer? _autoTimer;
   Timer? _resetTimer;
 
   @override
@@ -370,6 +431,23 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
 
   Future<void> _boot() async {
     await Future.wait([_loadTemplates(), _initCamera()]);
+    _startAutoLoop();
+  }
+
+  void _startAutoLoop() {
+    _autoTimer?.cancel();
+    _autoTimer = Timer.periodic(const Duration(milliseconds: 1400), (_) {
+      if (!mounted ||
+          !_autoEnabled ||
+          _paused ||
+          _scanning ||
+          !_ready ||
+          _loadingTpls ||
+          _templates.isEmpty) {
+        return;
+      }
+      _scanOnce(silentNoFace: true);
+    });
   }
 
   Future<void> _loadTemplates() async {
@@ -398,8 +476,8 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
         (c) => c.lensDirection == CameraLensDirection.front,
         orElse: () => cams.first,
       );
-      final ctrl = CameraController(front, ResolutionPreset.medium,
-          enableAudio: false, imageFormatGroup: ImageFormatGroup.nv21);
+      final ctrl =
+          CameraController(front, ResolutionPreset.medium, enableAudio: false);
       await ctrl.initialize();
       if (!mounted) {
         ctrl.dispose();
@@ -416,40 +494,49 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
 
   @override
   void dispose() {
+    _autoTimer?.cancel();
     _resetTimer?.cancel();
     _cam?.dispose();
     _detector.close();
     super.dispose();
   }
 
-  Future<void> _scanOnce() async {
+  Future<void> _scanOnce({bool silentNoFace = false}) async {
     if (_scanning || _paused || !_ready || _cam == null) return;
     if (_templates.isEmpty) {
-      setState(() => _result = {
-            'status': 'no_templates',
-            'message': 'No member faces enrolled yet. Open a member profile to register faces.',
-          });
+      if (!silentNoFace) {
+        _flash({
+          'status': 'no_templates',
+          'message':
+              'No member faces enrolled yet. Open a member profile to register faces.',
+        });
+      }
       return;
     }
-    setState(() {
-      _scanning = true;
-      _result = null;
-    });
+    setState(() => _scanning = true);
     try {
       final shot = await _cam!.takePicture();
-      final faces = await _detector.processImage(InputImage.fromFilePath(shot.path));
+      final faces =
+          await _detector.processImage(InputImage.fromFilePath(shot.path));
       try {
         await File(shot.path).delete();
       } catch (_) {}
+      if (!mounted) return;
       if (faces.isEmpty) {
-        _flash({'status': 'not_found', 'message': 'No face detected. Step closer and face the light.'});
+        if (!silentNoFace) {
+          _flash({
+            'status': 'not_found',
+            'message': 'No face detected. Step closer and face the light.'
+          });
+        }
         return;
       }
       final vec = extractFaceEmbedding(faces.first);
       Json? best;
       var bestScore = -1.0;
       for (final t in _templates) {
-        final stored = (t['embedding'] as List).cast<num>().map((x) => x.toDouble()).toList();
+        final stored =
+            (t['embedding'] as List).cast<num>().map((x) => x.toDouble()).toList();
         final score = cosineSimilarity(vec, stored);
         if (score > bestScore) {
           bestScore = score;
@@ -459,8 +546,9 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
       if (best == null || bestScore < _matchThreshold) {
         _flash({
           'status': 'unknown',
-          'message': 'Face not recognized (${(bestScore * 100).toStringAsFixed(0)}%). Please try again or check in manually.',
-        });
+          'message':
+              'Face not recognized (${(bestScore * 100).toStringAsFixed(0)}%). Stand straight in good light.',
+        }, seconds: 2);
         return;
       }
       final res = await ref.read(apiProvider).post<Json>(
@@ -471,24 +559,25 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
         },
       );
       ref.invalidate(attendanceDayProvider);
-      _flash(res);
+      ref.invalidate(ownerDashboardProvider);
+      _flash(res, seconds: 3);
     } on ApiException catch (e) {
-      _flash({'status': 'error', 'message': e.message});
-    } catch (e) {
-      _flash({'status': 'error', 'message': 'Scan failed: $e'});
+      if (!silentNoFace) _flash({'status': 'error', 'message': e.message});
+    } catch (_) {
+      // Ignore transient camera frame errors in auto mode.
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
   }
 
-  void _flash(Json res) {
+  void _flash(Json res, {int seconds = 3}) {
     _resetTimer?.cancel();
     if (!mounted) return;
     setState(() {
       _result = res;
       _paused = true;
     });
-    _resetTimer = Timer(const Duration(seconds: 3), () {
+    _resetTimer = Timer(Duration(seconds: seconds), () {
       if (mounted) {
         setState(() {
           _result = null;
@@ -501,10 +590,12 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
   @override
   Widget build(BuildContext context) {
     final status = _result?['status'] as String?;
-    final isOk = status == 'checked_in' || status == 'already_checked_in';
+    final isOk = status == 'checked_in' ||
+        status == 'session_updated' ||
+        status == 'already_checked_in';
     final isWarn = status == 'membership_inactive';
     final borderColor = _result == null
-        ? FnColors.lime
+        ? (_autoEnabled ? FnColors.lime : FnColors.muted)
         : isOk
             ? FnColors.success
             : (isWarn ? FnColors.warning : FnColors.danger);
@@ -517,6 +608,11 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
         title: Text('Face Kiosk (${_templates.length})'),
         actions: [
           IconButton(
+            tooltip: _autoEnabled ? 'Pause auto-scan' : 'Resume auto-scan',
+            icon: Icon(_autoEnabled ? Icons.pause_circle_outline : Icons.play_circle_outline),
+            onPressed: () => setState(() => _autoEnabled = !_autoEnabled),
+          ),
+          IconButton(
             tooltip: 'Refresh enrolled faces',
             icon: const Icon(Icons.sync),
             onPressed: _loadTemplates,
@@ -528,7 +624,7 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
           : Stack(
               fit: StackFit.expand,
               children: [
-                if (_ready && _cam != null) CameraPreview(_cam!),
+                if (_ready && _cam != null) _ProperCameraPreview(_cam!),
                 Center(
                   child: Container(
                     width: 240,
@@ -543,17 +639,34 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
                   left: FnSpace.lg,
                   right: FnSpace.lg,
                   top: FnSpace.md,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: FnSpace.md, vertical: FnSpace.xs),
-                    decoration: BoxDecoration(
-                      color: const Color(0xAA101315),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      'On-device face matching · Preview mode (swap in Apache-2.0 MobileFaceNet TFLite for production accuracy)',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xCCFFFFFF), fontSize: 10.5),
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: FnSpace.md, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xBB101315),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(
+                          _autoEnabled ? Icons.sensors : Icons.pause,
+                          size: 14,
+                          color: _autoEnabled ? FnColors.lime : FnColors.muted,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _autoEnabled
+                              ? (_scanning
+                                  ? 'Detecting face…'
+                                  : 'Auto-scanning · Stand in frame')
+                              : 'Auto-scan paused',
+                          style: const TextStyle(
+                            color: FnColors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ]),
                     ),
                   ),
                 ),
@@ -596,29 +709,14 @@ class _FaceKioskScreenState extends ConsumerState<FaceKioskScreen> {
                             ],
                           ]),
                         ),
-                        const SizedBox(height: FnSpace.md),
+                        const SizedBox(height: FnSpace.sm),
                       ],
-                      SizedBox(
-                        width: double.infinity,
-                        height: 54,
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: FnColors.lime,
-                            foregroundColor: FnColors.ink,
-                          ),
-                          onPressed: (_loadingTpls || _scanning || !_ready)
-                              ? null
-                              : _scanOnce,
-                          icon: _scanning
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: FnColors.ink))
-                              : const Icon(Icons.face_retouching_natural),
-                          label: Text(_scanning
-                              ? 'Matching...'
-                              : 'Scan face to check in'),
+                      Text(
+                        'Sessions auto-close after 2 hours idle. Tap the pause icon above anytime.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: FnColors.white.withValues(alpha: 0.75),
+                          fontSize: 11,
                         ),
                       ),
                     ],
