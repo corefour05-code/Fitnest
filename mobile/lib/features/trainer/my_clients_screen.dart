@@ -213,7 +213,8 @@ class ClientDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final d = ref.watch(clientDetailProvider(memberId));
     final ws = ref.watch(workspaceProvider)!;
-    final canSend = ws.hasFeature('workouts') && ws.writeAllowed;
+    final isPt = d.valueOrNull?['is_pt'] == true;
+    final canSend = ws.hasFeature('workouts') && ws.writeAllowed && isPt;
     return Scaffold(
       appBar: AppBar(title: const Text('Client')),
       floatingActionButton: d.hasValue && canSend

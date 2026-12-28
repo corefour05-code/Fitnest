@@ -119,6 +119,9 @@ def client_detail(db: Session, ctx: TenantContext, member_id: uuid.UUID) -> dict
 def create_session(db: Session, ctx: TenantContext, member_id: uuid.UUID, data) -> PtSession:
     m = get_client(db, ctx, member_id)
     today = gym_today(ctx.gym)
+    if m.id not in current_pt_plan(db, ctx.gym_id, [m.id], today):
+        raise AppError("Daily workouts can only be sent to active personal training (PT) clients.",
+                       code="not_pt_client")
     d = data.session_date or today
     if d < today - timedelta(days=7) or d > today + timedelta(days=30):
         raise AppError("Choose a date within the last week or the next 30 days", code="invalid_date")

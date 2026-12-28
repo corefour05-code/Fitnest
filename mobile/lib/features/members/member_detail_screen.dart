@@ -308,15 +308,14 @@ class _MemberBody extends ConsumerWidget {
             ],
           ]),
 
-          if (m['trainer_id'] == ws.id) ...[
+          if (m['trainer_id'] == ws.id &&
+              data['is_personal_training'] == true) ...[
             const SizedBox(height: FnSpace.sm),
             SizedBox(
               width: double.infinity,
               child: FilledButton.tonalIcon(
                 icon: const Icon(Icons.fitness_center, size: 18),
-                label: Text(data['is_personal_training'] == true
-                    ? 'PT: send today\'s workout'
-                    : 'Send a workout'),
+                label: const Text('PT: send today\'s workout'),
                 onPressed: () => context.push('/trainer/clients/${m['id']}'),
               ),
             ),
